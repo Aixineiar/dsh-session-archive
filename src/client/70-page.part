@@ -1,0 +1,681 @@
+// @fragment page — the settings page itself.
+/* An archive is cheap to keep and expensive to audit, so the page only points at
+ * the ones that have piled up; nothing here is ever deleted automatically. */
+const RETENTION_LIMIT = 20
+const RETENTION_AGE = 30 * 24 * 60 * 60 * 1000
+/* One frame can stand for a burst of writes; 150 ms collapses a bulk archive into
+ * one read and still feels immediate. */
+const DEBOUNCE_MS = 150
+
+/** Every control on this page is the same shape, so each stays one line. */
+function pageButton(variant, label, onClick, extra) {
+  return h(Btn, { variant, size: 'sm', ...extra, onClick }, label)
+}
+
+/* The route pushes one frame per accepted write. A frame is a hint, not state: the
+ * page re-reads the list, so a missed frame costs one stale paint. `onerror` stays
+ * empty on purpose — EventSource already reconnects on the `retry` the route sends,
+ * and a second retry loop would double the load. */
+function followRoute(refresh) {
+  let timer = null
+  let source = null
+  let running = false
+  let again = false
+  let disposed = false
+  const wake = () => {
+    if (disposed === true || timer !== null) return
+    timer = setTimeout(() => {
+      timer = null
+      if (disposed === true) return
+      /* One list read at a time: a frame or focus event that arrives while the
+       * previous read is still in flight is folded into ONE trailing read, not
+       * a second overlapping call. */
+      if (running === true) {
+        again = true
+        return
+      }
+      running = true
+      let result = null
+      try {
+        result = refresh()
+      } catch {
+        result = null
+      }
+      Promise.resolve(result).catch(() => {}).then(() => {
+        running = false
+        if (disposed !== true && again === true) {
+          again = false
+          wake()
+        }
+      })
+    }, DEBOUNCE_MS)
+  }
+  /* The live channel is the fast path, not the only one: an environment without
+   * `EventSource`, or a proxy that swallows the stream, still gets the
+   * focus/visibility refresh below. Returning early when the constructor is
+   * missing used to drop that fallback as well, which left the page frozen. */
+  if (typeof EventSource === 'function') {
+    try {
+      source = new EventSource(STREAM_URL)
+      source.onmessage = (event) => {
+        let frame = null
+        try {
+          frame = JSON.parse(event.data)
+        } catch {
+          return
+        }
+        if (frame !== null && typeof frame === 'object' && (frame.type === 'changed' || frame.type === 'workspace')) wake()
+      }
+    } catch {
+      source = null
+    }
+  }
+  /* A background tab may have missed frames while the socket was asleep. */
+  const onWake = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    /* visibilitychange and focus both fire when one tab is brought back; they
+     * share the 150 ms wake (and its in-flight guard) so the list is read once. */
+    wake()
+  }
+  const win = typeof window === 'undefined' ? null : window
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', onWake)
+  if (win !== null && typeof win.addEventListener === 'function') win.addEventListener('focus', onWake)
+  return () => {
+    disposed = true
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+    if (source !== null) source.close()
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', onWake)
+    if (win !== null && typeof win.removeEventListener === 'function') win.removeEventListener('focus', onWake)
+  }
+}
+
+function ArchiveSection(props) {
+  /* Stable for as long as the locale binding is: SessionRow is memoized, and a
+   * fresh reader function in its props would defeat that memo on every paint. */
+  const t = React.useMemo(() => makeReader(props.t), [props.t])
+  /* The translator may be a fresh binding on every render; keep the latest one in a
+   * ref so the memoized loader never re-subscribes because of it. */
+  const tRef = React.useRef(t)
+  tRef.current = t
+  /* The list request lifecycle (phase/data/failure, refresh sequence, mount
+   * effect and follow-route wake) lives in useArchiveData. The sink ref lets
+   * its refresh raise the inherited-queue notice once the state below exists. */
+  const noticeSink = React.useRef(null)
+  const { alive, phase, data, setData, failure, refresh, viewRevision } = useArchiveData(tRef, noticeSink)
+  const [filter, setFilterState] = React.useState(lastFilter)
+  /* In-flight guard. A ref, so starting and finishing an action never re-renders the
+   * list: rows move because the data changed, not because a flag did. The action state
+   * beside it exists only for `aria-busy` and the progress line. */
+  const busy = React.useRef(null)
+  const [action, setAction] = React.useState(null)
+  const [pending, setPending] = React.useState(null)
+  const [residuePending, setResiduePending] = React.useState(null)
+  const [pendingInfo, setPendingInfo] = React.useState(null)
+  noticeSink.current = (info) => setPendingInfo(info)
+  /* Details panels + their request generations (uses the same state slot the
+   * inline useState occupied, so the seeded page tests keep their alignment). */
+  const { details, toggleDetails } = useArchiveDetails(alive)
+  /* Kept last so the positional state seeds of the existing page tests stay aligned. */
+  const [orphanPending, setOrphanPending] = React.useState(null)
+  /* Capability surface (0.5.0): idle organizer and cache rebuild. Appended after
+   * every earlier hook for the same seed reason. */
+  const [idlePending, setIdlePending] = React.useState(null)
+  const [cachePending, setCachePending] = React.useState(null)
+  /* Row paging (appended after every earlier state so the positional seeds of
+   * the existing page tests stay aligned). */
+  const { visibleLimit, showMore: showMoreRows, reset: resetPaging } = useRowPaging()
+  /* Mirror the cached filter and footprint panels into the state they seed, so a
+   * remount inside one document picks up where the previous one stopped. */
+  const setFilter = (next) => {
+    lastFilter = next
+    setFilterState(next)
+  }
+  const active = data === null ? [] : data.active
+  const archived = data === null ? [] : data.archived
+  const deletableIds = archived.filter((row) => row.canDelete === true).map((row) => row.id)
+  const pendingCount = data === null ? 0 : data.pendingDeletion.length
+  const residueCount = data === null ? 0 : data.residueCount
+  const orphanCount = data === null ? 0 : data.orphanCount
+  const accountingCount = Math.max(
+    archived.filter((row) => row.accountingPending === true).length,
+    data === null || !Array.isArray(data.partial) ? 0 : data.partial.length,
+  )
+
+  /* Apply the accepted outcome locally right away, so the row moves (or stops being a
+   * row) in the same paint as the response instead of waiting for the list round trip
+   * that follows. Bumping the revision also tells any list still in flight that it is
+   * describing a world this document has left. */
+  const setView = (mutate) => {
+    viewRevision.current += 1
+    setData((previous) => {
+      if (previous === null) return previous
+      const next = mutate({
+        ...previous,
+        active: previous.active.slice(),
+        archived: previous.archived.slice(),
+        pendingDeletion: previous.pendingDeletion.slice(),
+      })
+      lastView = next
+      return next
+    })
+  }
+  const moveToArchived = (ids) => {
+    const moved = new Set(ids)
+    if (moved.size === 0) return
+    setView((view) => ({
+      ...view,
+      active: view.active.filter((row) => !moved.has(row.id)),
+      archived: [
+        ...view.active.filter((row) => moved.has(row.id)).map((row) => ({ ...row, archived: true, canDelete: row.running !== true })),
+        ...view.archived,
+      ],
+    }))
+  }
+  const moveToActive = (ids) => {
+    const moved = new Set(ids)
+    if (moved.size === 0) return
+    setView((view) => ({
+      ...view,
+      archived: view.archived.filter((row) => !moved.has(row.id)),
+      active: [
+        ...view.archived.filter((row) => moved.has(row.id)).map((row) => ({ ...row, archived: false, canDelete: false, pendingDelete: false })),
+        ...view.active,
+      ],
+      pendingDeletion: view.pendingDeletion.filter((id) => !moved.has(id)),
+    }))
+  }
+  const forget = (ids) => {
+    const gone = new Set(ids)
+    if (gone.size === 0) return
+    setView((view) => ({
+      ...view,
+      active: view.active.filter((row) => !gone.has(row.id)),
+      archived: view.archived.filter((row) => !gone.has(row.id)),
+      pendingDeletion: view.pendingDeletion.filter((id) => !gone.has(id)),
+    }))
+  }
+  const markAccounting = (ids) => {
+    const stuck = new Set(ids)
+    if (stuck.size === 0) return
+    setView((view) => ({
+      ...view,
+      archived: view.archived.map((row) => (stuck.has(row.id) ? { ...row, accountingPending: true } : row)),
+    }))
+  }
+
+  /* One request per slice, serially: the route caps a body at 64 KiB and a page with
+   * hundreds of archives would otherwise send one unbounded list. Progress is painted
+   * between slices so a long run reads as work, not as a hung button. */
+  const runChunks = async (op, ids, extra, onChunk) => {
+    const slices = batchesOf(ids, CHUNK)
+    for (let index = 0; index < slices.length; index += 1) {
+      const payload = await callApi({ op, ids: slices[index], ...extra })
+      onChunk(payload)
+      setAction({ op, done: Math.min(ids.length, (index + 1) * CHUNK), total: ids.length })
+    }
+  }
+  const begin = (op, total) => {
+    busy.current = op
+    setAction({ op, done: 0, total })
+  }
+  const end = () => {
+    busy.current = null
+    setAction(null)
+  }
+
+  /* Archive and unarchive differ only in what the answer means, so they share the
+   * chunking, the failure copy and the local move. */
+  const runSwitch = async (op, ids, apply) => {
+    if (ids.length === 0 || busy.current !== null) return
+    begin(op, ids.length)
+    const accepted = []
+    const failed = []
+    const skipped = []
+    try {
+      await runChunks(op, ids, {}, (payload) => {
+        if (Array.isArray(payload.done)) accepted.push(...payload.done)
+        if (Array.isArray(payload.failed)) failed.push(...payload.failed)
+        if (Array.isArray(payload.skipped)) skipped.push(...payload.skipped)
+      })
+      apply(accepted)
+      if (op === 'unarchive' && failed.length > 0) notify(t('actionFailed', { reason: reasonText(t, failed[0].error) }), 'error')
+      else if (op === 'unarchive') notify(t('unarchivedDone', { n: accepted.length }), 'success')
+      else {
+        const running = skipped.filter((item) => item.reason === 'active').length
+        const text = skipped.length === 0
+          ? t('archivedDone', { n: accepted.length })
+          : t('archivedDone', { n: accepted.length }) + t('archivedSkipped', { n: skipped.length, a: running })
+        notify(text, skipped.length === 0 ? 'success' : 'default')
+      }
+    } catch (error) {
+      apply(accepted)
+      notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+      refresh()
+    } finally {
+      end()
+    }
+  }
+  const runArchive = (ids) => runSwitch('archive', ids, moveToArchived)
+  const runUnarchive = (ids) => runSwitch('unarchive', ids, moveToActive)
+
+  const askDelete = async (ids) => {
+    if (ids.length === 0 || busy.current !== null) return
+    busy.current = 'delete'
+    try {
+      /* Forced, READ-ONLY preview of BOTH cascade states. The Host expands the
+       * same id list with the same rules the real delete uses (subagents always
+       * follow their parent; an archived ordinary child only with cascade), so
+       * the two planned sets — not footprint.children — are the truth the dialog
+       * quotes. Toggling the box switches between these two same-source views:
+       * ordinary children AND their subagent descendants leave the totals when
+       * the cascade is off. Both reads must succeed before a dialog appears; a
+       * failed preview never falls back to an unchecked confirmation. */
+      const [withChildren, withoutChildren] = await Promise.all([
+        callApi({ op: 'delete', ids, dryRun: true, cascade: true, force: true }),
+        callApi({ op: 'delete', ids, dryRun: true, cascade: false, force: true }),
+      ])
+      const toItems = (payload) => (Array.isArray(payload?.planned) ? payload.planned : []).map(previewItemOf)
+      const onItems = toItems(withChildren)
+      const offItems = toItems(withoutChildren)
+      const failed = Array.isArray(withChildren?.failed) ? withChildren.failed : []
+      if (onItems.length === 0 || offItems.length === 0) {
+        const code = failed.length > 0 ? failed[0].error : 'nothing-to-delete'
+        return notify(t('actionFailed', { reason: reasonText(t, code) }), 'error')
+      }
+      const onView = summarizePreview(onItems)
+      const offView = summarizePreview(offItems)
+      setPending({
+        ids: onItems.map((item) => item.id),
+        /* What the user actually picked: the run is re-expanded from this, so
+         * unchecking the cascade really does keep the archived children. */
+        requested: ids.slice(),
+        ...onView,
+        /* Both same-source previews, switched by the cascade toggle below. */
+        views: { true: onView, false: offView },
+        skipped: failed.length,
+        cascade: true,
+      })
+    } catch (error) {
+      notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+    } finally {
+      busy.current = null
+    }
+  }
+
+  const commitDelete = async () => {
+    const snapshot = pending
+    setPending(null)
+    if (snapshot === null || snapshot.ids.length === 0 || busy.current !== null) return
+    begin('delete', snapshot.ids.length)
+    try {
+      const outcome = await deleteSessions(snapshot.requested ?? snapshot.ids, {
+        cascade: snapshot.cascade === true,
+        force: true,
+        onSlice: (payload, progress) => { setAction({ op: 'delete', ...progress }) },
+      })
+      /* A row whose bookkeeping survived must stay in the list, delete button and all:
+       * forgetting it here only makes it flash out and come back. */
+      forget(outcome.deleted.filter((item) => item.complete !== false).map((item) => item.id))
+      markAccounting(outcome.partial.map((item) => item.id))
+      const summary = deleteSummary(t, outcome)
+      notify(summary.text, summary.tone)
+    } catch (error) {
+      notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+    } finally {
+      /* No refresh here on purpose: the rows that are gone already left the local view,
+       * and the next `changed` frame brings the Host's truth. A forced list round trip
+       * used to undo the local move for one paint. */
+      end()
+    }
+  }
+
+  const retryPending = async () => {
+    if (busy.current !== null) return
+    begin('retry', 1)
+    try {
+      const payload = await callApi({ op: 'retry' })
+      const completed = typeof payload.completed === 'number' ? payload.completed : 0
+      const handled = completed + (typeof payload.retried === 'number' ? payload.retried : 0)
+      notify(t('retried', { n: handled }), completed > 0 ? 'success' : 'default')
+    } catch (error) {
+      notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+    } finally {
+      end()
+      refresh()
+    }
+  }
+
+  const askResidue = () => {
+    if (busy.current !== null || residueCount <= 0) return
+    setResiduePending({ count: residueCount })
+  }
+  const commitResidue = async () => {
+    setResiduePending(null)
+    if (busy.current !== null) return
+    begin('residue', 1)
+    try {
+      const payload = await callApi({ op: 'purgeResidue' })
+      const removed = typeof payload.removed === 'number' ? payload.removed : 0
+      const failedItems = Array.isArray(payload.failed) ? payload.failed : []
+      const failed = failedItems.length
+      /* The Host's `failed[].error` is a short code (never a filesystem path).
+       * Explain the first refusal through the same vocabulary as every other
+       * failure instead of showing only a count. */
+      const reason = failed > 0 ? failureText(t, { code: failedItems[0]?.error }) : ''
+      notify(t('residueDone', { n: removed }) + (failed > 0 ? t('residueFailedReason', { n: failed, reason }) : ''), failed > 0 ? 'default' : 'success')
+    } catch (error) {
+      notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+    } finally {
+      end()
+      refresh()
+    }
+  }
+
+  /* The orphan card counts candidates from the list; the confirmation re-reads the
+   * verified diagnose (parent physically gone), so a corrupt-header parent never
+   * reaches the destructive call. The sweep itself re-checks every id again. */
+  const askOrphan = async () => {
+    if (busy.current !== null || orphanCount <= 0) return
+    busy.current = 'orphan'
+    try {
+      const payload = await callApi({ op: 'orphans' })
+      const items = Array.isArray(payload.items) ? payload.items : []
+      if (items.length === 0) {
+        notify(t('reasonNothingToDelete'), 'default')
+        refresh()
+        return
+      }
+      setOrphanPending({ count: items.length, ids: items.map((item) => item.id) })
+    } catch (error) {
+      notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+    } finally {
+      busy.current = null
+    }
+  }
+  const commitOrphan = async () => {
+    const snapshot = orphanPending
+    setOrphanPending(null)
+    if (snapshot === null || busy.current !== null) return
+    begin('orphan', snapshot.count)
+    try {
+      const payload = await callApi({ op: 'cleanOrphans', ids: snapshot.ids })
+      const removed = Array.isArray(payload.deleted) ? payload.deleted.filter((item) => item.complete !== false).length : 0
+      const failed = Array.isArray(payload.failed) ? payload.failed.length : 0
+      const skipped = Array.isArray(payload.skipped) ? payload.skipped.length : 0
+      notify(t('orphanDone', { n: removed })
+        + (failed > 0 ? t('orphanFailed', { n: failed }) : '')
+        + (skipped > 0 ? t('orphanSkipped', { n: skipped }) : ''), failed > 0 ? 'default' : 'success')
+    } catch (error) {
+      notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+    } finally {
+      end()
+      refresh()
+    }
+  }
+
+  /* Row callbacks are stable for the component's lifetime: they look the latest
+   * handlers up through a ref, so SessionRow's memo stays effective while the
+   * closures still see the newest rows, locale and busy state. */
+  const rowHandlers = React.useRef(null)
+  rowHandlers.current = {
+    archive: runArchive,
+    unarchive: runUnarchive,
+    remove: askDelete,
+    details: toggleDetails,
+    openDir: (id) => { openSessionDir(id, tRef.current) },
+  }
+  const onRowDetails = React.useCallback((id) => { rowHandlers.current.details(id) }, [])
+  const onRowArchive = React.useCallback((id) => { rowHandlers.current.archive([id]) }, [])
+  const onRowUnarchive = React.useCallback((id) => { rowHandlers.current.unarchive([id]) }, [])
+  const onRowDelete = React.useCallback((ids) => { rowHandlers.current.remove(ids) }, [])
+  const onRowOpenDir = React.useCallback((id) => { rowHandlers.current.openDir(id) }, [])
+  const cacheMissingCount = data === null ? 0 : data.cacheMissingCount
+
+  /* Client-only protection facts for the idle organizer: the main-view retained
+   * Sessions (the current one among them) and any pending interaction. The Host
+   * re-validates its own facts at write time; these only ever narrow the batch. */
+  const idleProtection = () => {
+    const protect = []
+    try {
+      const sessions = clientService(clientCtx, 'sessions')
+      const byId = sessions?.list?.getSnapshot?.()?.byId ?? {}
+      for (const [id, row] of Object.entries(byId)) {
+        if ((row?.retainedBy?.mainView ?? 0) > 0 || row?.pendingInteraction != null) protect.push(id)
+      }
+    } catch {
+      /* a Client without the sessions store contributes no extra protection */
+    }
+    return { protect }
+  }
+
+  const askIdle = () => {
+    if (busy.current !== null) return
+    setIdlePending({ days: 30, count: null, phase: 'ready', error: null })
+  }
+  const previewIdle = async () => {
+    const snapshot = idlePending
+    if (snapshot === null) return
+    setIdlePending({ ...snapshot, phase: 'loading', error: null })
+    try {
+      const payload = await callApi({ op: 'idleArchive', days: Number(snapshot.days), dryRun: true, ...idleProtection() })
+      const count = typeof payload.count === 'number' ? payload.count : (payload.planned ?? []).length
+      setIdlePending((previous) => (previous === null ? previous : { ...previous, phase: 'ready', count }))
+    } catch (error) {
+      setIdlePending((previous) => (previous === null ? previous : { ...previous, phase: 'ready', error }))
+    }
+  }
+  const commitIdle = async () => {
+    const snapshot = idlePending
+    setIdlePending(null)
+    if (snapshot === null || busy.current !== null) return
+    begin('idle', 1)
+    try {
+      const payload = await callApi({ op: 'idleArchive', days: Number(snapshot.days), ...idleProtection() })
+      const done = Array.isArray(payload.done) ? payload.done : []
+      const skipped = Array.isArray(payload.skipped) ? payload.skipped.length : 0
+      if (done.length > 0) moveToArchived(done)
+      notify(done.length === 0 ? t('idleNone') : t('idleDone', { n: done.length }) + (skipped > 0 ? t('idleSkipped', { n: skipped }) : ''), done.length === 0 ? 'default' : 'success')
+    } catch (error) {
+      notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+    } finally {
+      end()
+      refresh()
+    }
+  }
+
+  const askCache = async () => {
+    if (busy.current !== null || cacheMissingCount <= 0) return
+    busy.current = 'cache'
+    try {
+      const payload = await callApi({ op: 'diagnoseCaches' })
+      const items = Array.isArray(payload.items) ? payload.items : []
+      if (items.length === 0) {
+        notify(t('cacheDone', { n: 0 }), 'default')
+        refresh()
+        return
+      }
+      setCachePending({ count: items.length, items })
+    } catch (error) {
+      notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+    } finally {
+      busy.current = null
+    }
+  }
+  const commitCache = async () => {
+    const snapshot = cachePending
+    setCachePending(null)
+    if (snapshot === null || busy.current !== null) return
+    begin('cache', snapshot.count)
+    try {
+      let rebuilt = 0
+      let failed = 0
+      let skipped = 0
+      let missing = 0
+      /* The route caps one rebuild batch; fold the diagnose over slices. */
+      for (const slice of batchesOf(snapshot.items, 20)) {
+        const payload = await callApi({ op: 'rebuildCaches', items: slice })
+        rebuilt += (payload.rebuilt ?? []).length
+        failed += (payload.failed ?? []).length
+        skipped += (payload.skipped ?? []).length
+        missing += (payload.missingSource ?? []).length
+      }
+      notify(t('cacheDone', { n: rebuilt })
+        + (failed > 0 ? t('cacheFailed', { n: failed }) : '')
+        + (skipped > 0 ? t('cacheSkipped', { n: skipped }) : '')
+        + (missing > 0 ? t('cacheMissingSource', { n: missing }) : ''), failed > 0 ? 'default' : 'success')
+    } catch (error) {
+      notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+    } finally {
+      end()
+      refresh()
+    }
+  }
+
+  const groups = []
+  if (filter !== 'active') groups.push({ key: 'archived', title: t('filterArchived'), rows: archived, empty: t('emptyArchived') })
+  if (filter !== 'archived') groups.push({ key: 'active', title: t('filterActive'), rows: active, empty: t('emptyActive') })
+
+  /* Aging archives are a prompt, never an automatic delete: the hint counts what has
+   * piled up and hands the same confirmation the toolbar would. */
+  const now = Date.now()
+  const aged = archived.filter((row) => typeof row.updatedAt === 'number' && now - row.updatedAt > RETENTION_AGE)
+  const oldest = archived.reduce((old, row) => (typeof row.updatedAt === 'number' && (old === null || row.updatedAt < old) ? row.updatedAt : old), null)
+  const retention = {
+    shown: archived.length > RETENTION_LIMIT || aged.length > 0,
+    count: aged.length > 0 ? aged.length : archived.length,
+    days: oldest === null ? 0 : Math.max(0, Math.floor((now - oldest) / (24 * 60 * 60 * 1000))),
+    ids: (aged.length > 0 ? aged : archived).filter((row) => row.canDelete === true).map((row) => row.id),
+  }
+
+  /* Maintenance actions live under the list, not in the toolbar: they appear and
+   * disappear with the queue, and the toolbar keeps its layout either way. */
+  const maintenance = maintenanceRowsOf(t, {
+    pending: pendingCount,
+    accounting: accountingCount,
+    residue: residueCount,
+    orphan: orphanCount,
+    cacheMissing: cacheMissingCount,
+    active: active.length,
+    retention,
+  }, {
+    onRetry: retryPending,
+    onResidue: askResidue,
+    onOrphan: askOrphan,
+    onCache: askCache,
+    onIdle: askIdle,
+    onRetentionDelete: () => { askDelete(retention.ids) },
+  })
+
+  /* The cascade toggle switches the top-level view to the other same-source plan
+   * (cascade on/off), so every number on screen stays the number the run will
+   * produce. */
+  const toggleCascade = (checked) => {
+    setPending((previous) => {
+      if (previous === null) return previous
+      const nextCascade = checked === true
+      if (previous.views === undefined) return { ...previous, cascade: nextCascade }
+      const view = previous.views[nextCascade ? 'true' : 'false']
+      return {
+        ...previous,
+        cascade: nextCascade,
+        items: view.items,
+        totals: view.totals,
+        resident: view.resident,
+        derived: view.derived,
+        children: view.children,
+      }
+    })
+  }
+  /* Dialog state stays here; every dialog's markup is a pure builder in
+   * 65-archive-dialogs, so this component only wires state to actions. */
+  const dialogActions = {
+    delete: {
+      onClose: () => { setPending(null) },
+      onExport: () => { exportPending(pending, t) },
+      onConfirm: commitDelete,
+      onToggleCascade: toggleCascade,
+    },
+    closeNotice: () => { setPendingInfo(null) },
+    residue: { onClose: () => { setResiduePending(null) }, onConfirm: commitResidue },
+    orphan: { onClose: () => { setOrphanPending(null) }, onConfirm: commitOrphan },
+    cache: { onClose: () => { setCachePending(null) }, onConfirm: commitCache },
+    idle: {
+      onClose: () => { setIdlePending(null) },
+      onPreview: previewIdle,
+      onConfirm: commitIdle,
+      onDays: (value) => { setIdlePending((previous) => (previous === null ? previous : { ...previous, days: value, count: null })) },
+    },
+  }
+
+  const untrackedStored = data === null ? 0 : data.untrackedStored
+  const untrackedLive = data === null ? 0 : data.untrackedLive
+  return h('section', { className: 'sa-page', 'aria-label': t('nav') },
+    h('div', { className: 'sa-head' },
+      h('div', { className: 'sa-headCopy' }, h('h2', { className: 'sa-title' }, t('title')), h('p', { className: 'sa-intro' }, t('intro'))),
+      /* `aria-busy` is the toolbar's only signal that a chunked action is running; the
+       * progress line under the list says how far it got. */
+      h('div', { className: 'sa-toolbar', 'aria-busy': action === null ? undefined : 'true' },
+        h(Seg, {
+          id: FILTER_ID,
+          value: filter,
+          label: t('filterLabel'),
+          options: [
+            { value: 'all', label: t('filterAll') },
+            { value: 'archived', label: t('filterArchived') },
+            { value: 'active', label: t('filterActive') },
+          ],
+          onChange: (next) => {
+            resetPaging()
+            setFilter(next === 'archived' || next === 'active' ? next : 'all')
+          },
+        }),
+        pageButton('ghost', t('refresh'), refresh),
+        pageButton('outline', t('archiveAll'), () => { runArchive(active.map((row) => row.id)) }, { disabled: active.length === 0 }),
+        pageButton('outline', t('unarchiveAll'), () => { runUnarchive(archived.map((row) => row.id)) }, { disabled: archived.length === 0 }),
+        pageButton('primary', t('deleteAll'), () => { askDelete(deletableIds) }, { className: 'sa-danger', disabled: deletableIds.length === 0 }))),
+    phase === 'loading' && data === null ? h('p', { className: 'sa-empty' }, t('loading')) : null,
+    phase === 'failed' ? h('p', { className: 'sa-error', role: 'alert' }, failure) : null,
+    /* The panel id is the one the filter's buttons point at; the filter value is part of
+     * it, so switching tabs moves the panel rather than renaming it. */
+    data === null ? null : h('div', {
+      className: 'sa-list',
+      id: FILTER_ID + '-' + filter + '-panel',
+      role: 'tabpanel',
+      'aria-labelledby': FILTER_ID + '-' + filter,
+    }, groups.map((group) => h(SessionGroup, {
+      key: group.key,
+      group,
+      t,
+      details,
+      limit: visibleLimit,
+      onShowMore: showMoreRows,
+      onToggleDetails: onRowDetails,
+      onArchive: onRowArchive,
+      onUnarchive: onRowUnarchive,
+      onDelete: onRowDelete,
+      onOpenDir: onRowOpenDir,
+    }))),
+    untrackedStored > 0 || untrackedLive > 0
+      ? h('p', { className: 'sa-status' }, t('untracked', { stored: untrackedStored, live: untrackedLive }))
+      : null,
+    action === null ? null : h('p', {
+      className: 'sa-status sa-progress',
+      role: 'status',
+      'data-done': String(action.done),
+      'data-total': String(action.total),
+    }, t('progress', { done: action.done, total: action.total })),
+    maintenance.length > 0 ? h('div', { className: 'sa-footer' }, maintenance) : null,
+    h(ArchiveDialogs, {
+      t,
+      pending,
+      pendingInfo,
+      residuePending,
+      orphanPending,
+      cachePending,
+      idlePending,
+      actions: dialogActions,
+    }))
+}

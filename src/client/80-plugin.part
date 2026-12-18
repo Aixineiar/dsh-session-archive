@@ -1,0 +1,116 @@
+// @fragment plugin — the plugin face the Host calls.
+
+/* The Client context, kept so a request made outside `apply` (the delete flow) can
+ * reach a service lazily. Not an `inject` edge: a Host without the workspace UI
+ * must still render the settings page. */
+let clientCtx = null
+
+function apply(ctx) {
+  clientCtx = ctx
+  /* The stylesheet is a resource of this plugin instance: ctx.effect runs the
+   * installer on apply/re-apply and its cleanup removes the exact <style> tag
+   * when the plugin is disabled, unloaded or replaced by a hot reload. Calling
+   * it outside the lifecycle used to leave stale CSS behind forever. */
+  ctx.effect(() => installStyles(), 'session-archive: stylesheet')
+  const t = ctx.locale.bind(NS)
+  ctx.effect(
+    () => ctx.locale.register(NS, dictionaries),
+    'session-archive: dictionaries',
+  )
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'session-archive',
+    order: 12,
+    label: () => t('nav'),
+    locale: NS,
+  }, ArchiveSection))
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'session-archive-notice',
+    locale: NS,
+    inject: () => ({ hooks: { notice } }),
+  }, NoticeOverlay))
+  /* The nav glyph is addressed by the section id and rendered with `{size,
+   * active}`; the shell keeps its own gear when this registration is missing or
+   * renders null, so a Host build without the archive icon still reads fine. */
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+    name: 'settings.section.icon',
+    id: 'session-archive',
+    locale: NS,
+    inject: () => ({ hooks: {} }),
+  }, IconSlot))
+  /* The Session row's "..." menu is the shared context menu, not the legacy React
+   * slot: this Host renders legacy rows BEFORE the built-in archive action, so a
+   * slot row can never sit under it. The built-in archive registers
+   * `afterContent: true` at order 600, and `afterContent` rows are rendered after
+   * the legacy block — order 700 with the same flag is what puts this row directly
+   * beneath 归档会话. */
+  ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
+    name: 'contextMenu.icon',
+    key: DELETE_ICON_KEY,
+  }, DeleteIconSlot))
+  /* The workspace folder glyph: this page's own inline SVG, no Host icon package. */
+  ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
+    name: 'contextMenu.icon',
+    key: OPEN_DIR_ICON_KEY,
+  }, OpenDirIconSlot))
+  /* Copying the Session id is the shell's native menu action; this plugin offers
+   * only what the shell does not: the workspace folder and the delete. The footer
+   * (afterContent) block sorts by order and the built-in archive row sits at 600,
+   * so the folder registers at 500 to read ABOVE 归档会话, the delete at 700 below. */
+  ctx.effect(() => ctx.contextMenus.register({
+    id: 'session.archive-open-dir',
+    target: 'session',
+    order: 500,
+    /* The locale observable, not a snapshot value: a language switch re-resolves the label. */
+    observe: () => [ctx.locale],
+    resolve: ({ sessionId }) => [{
+      id: 'open-dir',
+      label: t('openDir'),
+      icon: { key: OPEN_DIR_ICON_KEY },
+      afterContent: true,
+      run: () => { openSessionDir(sessionId, t) },
+    }],
+  }), 'session-archive: session folder action')
+  ctx.effect(() => ctx.contextMenus.register({
+    id: 'session.archive-delete',
+    target: 'session',
+    order: 700,
+    observe: () => [ctx.locale],
+    resolve: ({ sessionId, displayTitle }) => [{
+      id: 'delete',
+      label: t('menuDelete'),
+      icon: { key: DELETE_ICON_KEY },
+      danger: true,
+      afterContent: true,
+      run: () => { askSessionDelete(sessionId, displayTitle) },
+    }],
+  }), 'session-archive: session row actions')
+  /* The workspace row menu: archive every Session the registry names for the
+   * clicked workspace. The target family is contributed by the workspace UI; a
+   * Host without it simply never opens this menu (the registration is inert,
+   * not a duplicate entry). */
+  ctx.effect(() => ctx.contextMenus.register({
+    id: 'session.archive-workspace',
+    target: 'workspace',
+    order: 200,
+    observe: () => [ctx.locale],
+    resolve: ({ workspaceId }) => [{
+      id: 'archive-all',
+      label: t('workspaceArchive'),
+      icon: { key: 'workspace.archive' },
+      run: () => { archiveWorkspaceSessions(workspaceId, t) },
+    }],
+  }), 'session-archive: workspace archive action')
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'session-archive-delete-confirm',
+    locale: NS,
+    inject: () => ({ hooks: { deleteRequest } }),
+  }, SessionDeleteOverlay))
+}
+
+return {
+  inject: ['slots', 'locale', 'contextMenus'],
+  apply,
+}

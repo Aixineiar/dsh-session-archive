@@ -1,0 +1,72 @@
+name: release
+
+# Manual release preparation only: nothing is published on push or on a tag.
+# The maintainer dispatches this workflow from the release commit after the
+# user has authorized an external release. Check `docs/RELEASING.md` first.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type publish to publish the verified tarball to npm; any other value runs preflight only'
+        required: true
+        default: dry-run
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release preflight / npm publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Ensure npm supports trusted publishing (>= 11.5.1)
+        run: |
+          npm --version
+          npm install --global npm@^11.5.1
+          npm --version
+
+      - name: Run verification before packaging
+        run: npm run verify
+
+      - name: Release preflight (version, CHANGELOG, tag at HEAD, real tarball)
+        run: |
+          mkdir -p release-artifact
+          node scripts/check-release.mjs --release --pack-dir release-artifact
+          ls -l release-artifact
+
+      - name: Publish the verified tarball using npm trusted publishing
+        if: ${{ inputs.confirm == 'publish' }}
+        run: |
+          set -euo pipefail
+          mapfile -t tarballs < <(ls release-artifact/*.tgz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one verified tarball in release-artifact"
+            exit 1
+          fi
+          # npm 11 interprets a bare relative path as a package spec (and for a
+          # two-segment path falls back to a git shorthand); ./ forces a local
+          # tarball path.
+          npm publish "./${tarballs[0]}" --provenance --access public
+
+      - name: Preflight only (nothing published)
+        if: ${{ inputs.confirm != 'publish' }}
+        run: |
+          echo "Preflight passed. Nothing was published."
+          echo "Re-run with confirm=publish only after the user authorizes the external release."

@@ -1,0 +1,30 @@
+// @fragment boot — the module registration the Host's client table loads.
+/* dsh-session-archive — browser half.
+ *
+ * One settings page that manages archived Sessions, built from the Host's own UI
+ * primitives so fonts, sizes and interaction behaviour stay the shell's. It talks
+ * to ./lib/route.js over one exact same-origin route, because a third-party bundle
+ * cannot extend the generated `ctx.remote` namespace set; that route mints a
+ * per-process token this half fetches once per document and sends with every state
+ * change, so a crossed request cannot delete a Session. A single script on purpose:
+ * the client module table resolves package specifiers only, so a sibling `require`
+ * cannot load, and the package ships no bundler. Generated from `src/client/*` by
+ * `scripts/build-client.mjs` — edit those.
+ */
+/* The Host replaces a bundle by executing it again in the same page realm.
+ * Keep the script's declarations inside this block: a top-level `const` makes
+ * the next evaluation fail with "Identifier ... has already been declared". */
+{
+const MODULE_SRC = (function () {
+  try {
+    const node = typeof document === 'undefined' ? null : document.currentScript
+    return node !== null && node !== undefined && typeof node.src === 'string' ? node.src : ''
+  } catch {
+    /* the module URL is only a hint for the API base */
+    return ''
+  }
+})()
+
+window.__ModuleLoader__.load({
+  id: __PACKAGE_NAME__,
+  factory(require) {

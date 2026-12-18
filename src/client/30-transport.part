@@ -1,0 +1,161 @@
+// @fragment transport — route token, JSON calls, and the error vocabulary.
+/* The route token and the route self-check are one mechanism: the first request a
+ * document makes is a GET whose failure is reported as "route unreachable"
+ * instead of a generic list error. */
+let routeToken = null
+
+function transportError(message) {
+  const error = new Error(message)
+  error.transport = true
+  return error
+}
+
+function codeError(code, status, detail) {
+  const error = new Error(typeof code === 'string' ? code : 'internal-error')
+  error.code = typeof code === 'string' ? code : undefined
+  if (typeof status === 'number' && Number.isFinite(status)) error.status = status
+  /* A refusal may carry a second, narrower code (the admission rule that failed).
+   * It never replaces `code`; it only sharpens the sentence the reader gets. */
+  if (typeof detail === 'string' && detail !== '') error.detail = detail
+  return error
+}
+
+/* A status a route did not explain in its body still has to become a sentence the
+ * reader can act on. "HTTP 502" alone is not one, and "restart DSH" is worse: the
+ * three classes below name what is wrong and what a refresh can fix. */
+function statusCode(status) {
+  if (status === 401 || status === 403) return 'route-refused'
+  if (status === 404 || status === 405 || status === 415) return 'route-missing'
+  return 'route-status'
+}
+
+/* A response body is read once, and a body that is not JSON is a failed request
+ * rather than a crash: the route answers JSON for every outcome it owns, and
+ * anything else came from a proxy, a Host error page, or nothing at all. */
+async function readText(response) {
+  try {
+    return await response.text()
+  } catch {
+    return ''
+  }
+}
+
+function parseJsonOrNull(text) {
+  if (typeof text !== 'string' || text === '') return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+/* One shape for a refusal: `{ ok:false, error:code }`. The code is the only thing
+ * that tells the reader whether the route refused the handshake, whether the
+ * token expired, or whether the Host never answered — so a body is read even when
+ * the status is not ok. Skipping it is what turned a 403 into "HTTP 403". */
+function refusalCode(payload) {
+  if (payload === null || typeof payload !== 'object') return null
+  return typeof payload.error === 'string' && payload.error !== '' ? payload.error : null
+}
+
+async function fetchToken() {
+  let response
+  try {
+    response = await fetch(API_URL, { method: 'GET', cache: 'no-store', credentials: 'same-origin' })
+  } catch (error) {
+    throw transportError(messageOf(error))
+  }
+  const text = await readText(response)
+  const payload = parseJsonOrNull(text)
+  if (response.ok !== true) {
+    const code = refusalCode(payload)
+    if (code !== null) throw codeError(code, response.status, payload.rule)
+    throw codeError(statusCode(response.status), response.status)
+  }
+  if (payload === null || typeof payload !== 'object' || typeof payload.token !== 'string' || payload.token === '') {
+    throw transportError('the route did not hand out a token')
+  }
+  routeToken = payload.token
+  return routeToken
+}
+
+/* One shape for every call with a state change, so a caller never has to look at
+ * a status code: the route answers `{ok:false, error:code}` or it answers data. */
+async function postJson(body) {
+  const token = routeToken !== null ? routeToken : await fetchToken()
+  let response
+  try {
+    response = await fetch(API_URL, {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', [TOKEN_HEADER]: token },
+      body: JSON.stringify(body),
+    })
+  } catch (error) {
+    throw transportError(messageOf(error))
+  }
+  const text = await readText(response)
+  const payload = parseJsonOrNull(text)
+  if (payload === null || typeof payload !== 'object') {
+    /* A 200 that is not the plugin's JSON is a proxy page or a SPA fallback, and it
+     * is the one case a status alone misleads. */
+    throw codeError(text === '' ? statusCode(response.status) : 'route-status', response.status)
+  }
+  if (payload.ok !== true) throw codeError(refusalCode(payload) ?? 'internal-error', response.status)
+  return payload
+}
+
+async function callApi(body) {
+  try {
+    return await postJson(body)
+  } catch (error) {
+    /* A token that expired, or one minted before the Host remounted, is answered
+     * with `unauthorized`: mint a new one and retry once. The retry is single on
+     * purpose — a route that refuses twice is not going to be talked around. */
+    if (error?.code === 'unauthorized') {
+      routeToken = null
+      await fetchToken()
+      return postJson(body)
+    }
+    throw error
+  }
+}
+
+/* Failures cross the route as short codes from a fixed vocabulary — never a path,
+ * never an exception message. This is the one place that turns them back into a
+ * sentence, because a bare wire code in the page is a bug the reader cannot act on. */
+/* The code -> sentence tables below are injected from ./lib/protocol.js at build
+ * time. They used to be a hand-kept copy of the route's vocabulary, which let a
+ * new server code silently degrade to "unknown reason" in the page. Do not add a
+ * second list here: wire codes belong in lib/protocol.js (and the build asserts
+ * every injected key has a dictionary entry in every language). */
+const REASONS = __ERROR_REASONS__
+/* Every admission refusal arrives as one wire code; the `rule` beside it says
+ * which check failed, and that is the whole difference between "reload and try
+ * again" and "this page will never open from here". */
+const ADMISSION_RULES = __ADMISSION_REASONS__
+
+/**
+ * Localize one failure code.
+ * @param t - the page reader.
+ * @param code - the `error` field the route returned (`invalid-id` included).
+ * @param detail - a second code some partial rows carry (`cache-failed`), or the
+ *   admission rule behind `cross-origin request rejected`.
+ * @param params - interpolation for a sentence that names a detail (`{status}`).
+ * @returns a translated sentence, never the code itself.
+ */
+function reasonText(t, code, detail, params) {
+  const key = (code === 'cross-origin request rejected' ? ADMISSION_RULES[detail] : undefined)
+    ?? (typeof code === 'string' ? REASONS[code] : undefined)
+    ?? (typeof detail === 'string' ? REASONS[detail] : undefined)
+  return t(key === undefined ? 'reasonUnknown' : key, params ?? {})
+}
+
+/** One sentence for any thrown failure: a code, or the route being unreachable. */
+function failureText(t, error) {
+  if (error?.transport === true) return t('routeUnreachable', { reason: messageOf(error) })
+  return reasonText(t, error?.code, error?.detail, {
+    status: error?.status === undefined ? '-' : String(error.status),
+  })
+}

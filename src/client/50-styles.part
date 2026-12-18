@@ -1,0 +1,2 @@
+// @fragment styles — the stylesheet text; the build injects it as one literal.
+__CSS__

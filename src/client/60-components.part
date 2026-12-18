@@ -1,0 +1,444 @@
+// @fragment components — snapshot stores, dialog shell, stylesheet installer, rows and manifest.
+
+/* The page speaks through one toast, and the Session row menu asks through one
+ * confirmation request. Both are snapshot stores, so a message or a pending request
+ * re-renders only the surface that reads it, never the list underneath.
+ *
+ * The store is local on purpose. The optional Host client-store package is not
+ * part of the public client baseline, and the local snapshot store is complete:
+ * the page must keep rendering on a Host composition that ships neither it nor
+ * the private UI primitives. */
+function createStore(initial) {
+  let snapshot = initial
+  const listeners = new Set()
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    update: (mutate) => {
+      const next = { ...snapshot }
+      mutate(next)
+      snapshot = next
+      for (const listener of Array.from(listeners)) listener()
+    },
+  }
+}
+
+const notice = createStore({ text: null, tone: 'default', seq: 0 })
+
+function notify(text, tone) {
+  notice.update((state) => {
+    state.text = text
+    state.tone = tone === 'success' ? 'success' : 'default'
+    state.seq = (typeof state.seq === 'number' ? state.seq : 0) + 1
+  })
+}
+
+function dismissNotice() {
+  notice.update((state) => {
+    state.text = null
+  })
+}
+
+/* One dialog shell for the page's confirmations and the Session row menu's, so the
+ * two surfaces cannot drift apart in title, close label or footer layout. */
+function dialogOf(t, options) {
+  return h(DialogGuard, { onClose: options.onClose }, h(Dlg, {
+    open: true,
+    onClose: options.onClose,
+    title: options.title,
+    closeLabel: options.closeLabel === undefined ? t('cancel') : options.closeLabel,
+    footer: h('div', { className: 'sa-modalFooter' }, ...options.footer),
+  }, h('div', { className: 'sa-modalBody' }, ...options.body)))
+}
+
+/* Keyboard custody for every dialog this page opens, host Modal or fallback alike.
+ *
+ * Escape is handled in the CAPTURE phase and stops immediate propagation, so a
+ * sidebar shortcut or another overlay underneath never also reacts to the same
+ * keystroke. Tab is trapped inside the dialog — including pulling focus back when
+ * it escaped the subtree — so a busy confirmation cannot be tabbed out of. The
+ * host Modal may portal its node to the body; the trap then follows the topmost
+ * `[role="dialog"]` in the document instead of this wrapper's own subtree. */
+function DialogGuard(props) {
+  const nodeRef = React.useRef(null)
+  React.useEffect(() => {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+    const ownDialog = () => {
+      const own = nodeRef.current
+      return own !== null && typeof own.querySelector === 'function' ? own.querySelector('[role="dialog"]') : null
+    }
+    const topmost = () => {
+      if (typeof document.querySelectorAll !== 'function') return null
+      const all = document.querySelectorAll('[role="dialog"]')
+      return all.length > 0 ? all[all.length - 1] : null
+    }
+    const focusables = (node) => (node === null || typeof node.querySelectorAll !== 'function' ? []
+      : Array.from(node.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+        .filter((element) => element.disabled !== true))
+    const stop = (event) => {
+      if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+      if (typeof event.preventDefault === 'function') event.preventDefault()
+    }
+    const onKeyDown = (event) => {
+      const own = ownDialog()
+      const top = topmost()
+      /* Another dialog sits above this one: let its guard own the keystroke. */
+      if (own !== null && top !== null && top !== own) return
+      const node = own !== null ? own : top
+      if (event.key === 'Escape') {
+        stop(event)
+        if (typeof props.onClose === 'function') props.onClose()
+        return
+      }
+      if (event.key !== 'Tab' || node === null) return
+      const items = focusables(node)
+      if (items.length === 0) return
+      const head = items[0]
+      const tail = items[items.length - 1]
+      const active = document.activeElement
+      const inside = typeof node.contains === 'function' && node.contains(active)
+      if (!inside) {
+        stop(event)
+        head.focus()
+        return
+      }
+      if (event.shiftKey && active === head) {
+        stop(event)
+        tail.focus()
+      } else if (!event.shiftKey && active === tail) {
+        stop(event)
+        head.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      if (typeof document.removeEventListener === 'function') document.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [props.onClose])
+  return h('div', { ref: nodeRef, className: 'sa-dialogGuard' }, props.children)
+}
+
+/* Install the stylesheet as a disposable resource: the caller owns it through
+ * `ctx.effect`, and the returned cleanup removes exactly the tag this call
+ * created. Re-applying the plugin (enable/disable, hot reload) therefore always
+ * gets fresh CSS and never leaves an orphaned `<style>` behind. */
+function installStyles() {
+  if (typeof document === 'undefined' || document === null || typeof document.createElement !== 'function') return () => {}
+  const tag = document.createElement('style')
+  tag.dataset.plugin = 'dsh-session-archive'
+  tag.dataset.pluginCss = 'dsh-session-archive/page.css'
+  tag.textContent = CSS
+  const dispose = () => {
+    try {
+      if (tag.parentNode !== null && tag.parentNode !== undefined && typeof tag.parentNode.removeChild === 'function') {
+        tag.parentNode.removeChild(tag)
+      } else if (typeof tag.remove === 'function') {
+        tag.remove()
+      }
+    } catch {
+      /* already removed (a document teardown, a second dispose) */
+    }
+  }
+  try {
+    if (document.head === undefined || document.head === null || typeof document.head.appendChild !== 'function') return dispose
+    document.head.appendChild(tag)
+  } catch {
+    /* a failed stylesheet only costs layout, never the page */
+  }
+  return dispose
+}
+
+/** Sum the preview rows into the numbers the dialog and the manifest quote. */
+function manifestTotals(items) {
+  const totals = { sessions: 0, bytes: 0, files: 0, derived: 0, unknown: 0, children: 0, schedule: 0, scheduleDrop: 0, spill: 0, rewind: 0, cacheBackups: 0 }
+  for (const item of items) {
+    totals.sessions += 1
+    totals.bytes += item.bytes
+    totals.files += item.files
+    totals.derived += item.derived
+    totals.unknown += item.unknown
+    totals.children += item.children
+    totals.schedule += item.schedule ?? 0
+    totals.scheduleDrop += item.scheduleDrop ?? 0
+    totals.spill += item.spill ?? 0
+    totals.rewind += item.rewind ?? 0
+    totals.cacheBackups += item.cacheBackups ?? 0
+  }
+  return totals
+}
+
+/** A saved copy of the manifest through the desktop shell, when it offers one. */
+async function saveThroughShell(text, name) {
+  const bridge = typeof window === 'undefined' ? undefined : window.dshDesktop
+  const save = bridge?.fileActions?.save
+  if (typeof save !== 'function') return false
+  if (typeof Blob !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false
+  const href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+  try {
+    /* The shell's IPC takes the URL of the document to save and owns the write from
+     * there (`dsh-desktop:file-save`). `cancelled` is the user closing the dialog,
+     * which is still a decision this page must not second-guess with a second
+     * download, so any resolved answer counts as handled. An unexpected request
+     * shape rejects, and the caller falls back to the anchor. */
+    await save({ url: href, name: name + '.json', mediaType: 'application/json', mode: 'saveAs' })
+    return true
+  } finally {
+    setTimeout(() => {
+      try {
+        URL.revokeObjectURL(href)
+      } catch {
+        /* already revoked */
+      }
+    }, 5000)
+  }
+}
+
+/* The preview is what the reader is about to accept, so it is also the most useful
+ * thing to keep: a JSON file that outlives the logs, for anyone auditing a bulk
+ * delete afterwards. The desktop shell's own save channel is tried first, because
+ * it is the surface the shell guarantees; an `a[download]` anchor stays as the
+ * fallback, and a Host with neither only gets a notice — the delete itself never
+ * depends on it. */
+function exportPending(pending, t) {
+  const name = t('manifestName')
+  const manifest = {
+    name,
+    generatedAt: new Date().toISOString(),
+    /* `cascade` is a decision about the whole run, so it travels with every row:
+     * a manifest read a month later still shows what each row was booked as. */
+    items: pending.items.map((item) => ({ ...item, cascade: pending.cascade === true })),
+    totals: pending.totals,
+    /* Rows the cascade added on top of the user's own selection. */
+    requested: pending.requested ?? [],
+  }
+  const text = JSON.stringify(manifest, null, 2)
+  const anchorDownload = () => {
+    if (typeof Blob !== 'function' || typeof URL === 'undefined' || typeof document === 'undefined') {
+      throw new Error('no download surface')
+    }
+    const href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+    const anchor = document.createElement('a')
+    const body = document.body
+    anchor.href = href
+    anchor.download = name + '.json'
+    if (body !== undefined && body !== null && typeof body.appendChild === 'function') body.appendChild(anchor)
+    anchor.click()
+    if (body !== undefined && body !== null && typeof body.removeChild === 'function') body.removeChild(anchor)
+    if (typeof URL.revokeObjectURL === 'function') {
+      /* The shell reads the blob when the download actually starts, which is not
+       * necessarily this tick. */
+      setTimeout(() => {
+        URL.revokeObjectURL(href)
+      }, 1000)
+    }
+  }
+  /* Exactly one anchor attempt and at most one notice per export. Chaining
+   * `.then(...).catch(...)` both called the anchor from the success handler *and*
+   * from the rejection handler, so an anchor that threw produced a second
+   * `click()` — a duplicate download with a duplicate warning. */
+  const tryAnchor = () => {
+    try {
+      anchorDownload()
+      return true
+    } catch {
+      return false
+    }
+  }
+  const onOk = (saved) => {
+    if (saved === true) return
+    if (tryAnchor() === false) notify(t('exportFailed'), 'error')
+  }
+  /* A rejected bridge is the same situation as "no bridge": one anchor attempt,
+   * and only that attempt's own failure earns the notice. */
+  const onFail = () => onOk(false)
+  let attempt = null
+  try {
+    attempt = saveThroughShell(text, name)
+  } catch {
+    attempt = null
+  }
+  Promise.resolve(attempt).then(onOk, onFail)
+}
+
+function DetailsPanel(props) {
+  const { detail, t, onClose } = props
+  if (detail === undefined || detail === null) return null
+  if (detail.state === 'loading') return h('div', { className: 'sa-details' }, h('span', null, t('loading')))
+  if (detail.state === 'failed') {
+    return h('div', { className: 'sa-details' },
+      h('div', { className: 'sa-detailsRow' }, h('span', null, t('loadFailed', { reason: reasonText(t, detail.code) }))),
+      h('div', null, h(Btn, { variant: 'ghost', size: 'sm', onClick: onClose }, t('detailsClose'))))
+  }
+  const item = detail.item
+  if (item === undefined || item === null) return null
+  const files = Array.isArray(item.files) ? item.files : []
+  const children = Array.isArray(item.children) ? item.children : []
+  const unknown = Array.isArray(item.unknown) ? item.unknown : []
+  const row = (key, value) => h('div', { key, className: 'sa-detailsRow' }, value)
+  const rows = [
+    row('logs', h(Fragment, null,
+      h('span', { className: 'sa-detailsKey' }, t('details')),
+      h('span', null, t('detailsLogs', { n: files.length, size: sizeText(item.bytes) })))),
+    row('cache', h('span', null, item.cache === true ? t('detailsCache') : t('detailsCacheNone'))),
+    row('children', h('span', null, t('detailsChildren', { n: children.length }))),
+    /* No count here: the attachment objects are shared and content-addressed, so
+     * any total would be the store's, not this Session's. */
+    row('attachments', h('span', null, t('detailsAttachmentsShared'))),
+  ]
+  if (unknown.length > 0) rows.push(row('unknown', h('span', null, t('detailsUnknown', { n: unknown.length }))))
+  /* Row-level convenience: the Session's workspace folder opens through the Host's
+   * own launcher. Copying the id is the shell's native menu action, not this page's. */
+  if (typeof props.onOpenDir === 'function') {
+    rows.push(row('actions', h('div', { className: 'sa-detailsActions' },
+      h(Btn, { variant: 'ghost', size: 'sm', onClick: () => props.onOpenDir(item.id) }, t('openDir')))))
+  }
+  rows.push(row('close', h(Btn, { variant: 'ghost', size: 'sm', onClick: onClose }, t('detailsClose'))))
+  return h('div', { className: 'sa-details' }, rows)
+}
+
+function SessionRowView(props) {
+  const { row, t, detail, onToggleDetails } = props
+  const meta = []
+  if (typeof row.workspace === 'string' && row.workspace !== '') meta.push(row.workspace)
+  const age = timeText(row.updatedAt, t)
+  if (age !== '') meta.push(age)
+  if (typeof row.bytes === 'number' && row.bytes > 0) meta.push(sizeText(row.bytes))
+  if (row.running === true) meta.push(t('running'))
+  else if (row.live === true) meta.push(t('resident'))
+  if (row.pendingDelete === true) meta.push(t('pendingDelete'))
+  /* A bookkeeping leftover is not a pending delete: the row is deletable right
+   * now, and the badge is what says a retry is what finishes it. */
+  if (row.accountingPending === true) meta.push(t('accountingBadge'))
+  if (row.persisted !== true) meta.push(row.ghost === true ? t('ghost') : t('notStored'))
+  const hintId = 'sa-delete-hint-' + row.id
+  /* The button is offered on every row; what it cannot do right now (a running
+   * Turn, a delete already queued) is the only reason it is disabled. */
+  const hint = row.canDelete === true
+    ? null
+    : (row.pendingDelete === true ? t('pendingDelete') : t('running'))
+  const button = (variant, label, onClick, extra) => h(Btn, { variant, size: 'sm', ...extra, onClick }, label)
+  const deleteButton = h(Btn, {
+    variant: 'ghost',
+    size: 'sm',
+    className: 'sa-danger',
+    disabled: row.canDelete !== true,
+    'aria-label': hint === null ? t('delete') : t('delete') + ' — ' + hint,
+    'aria-describedby': hint === null ? undefined : hintId,
+    onClick: () => props.onDelete([row.id]),
+  }, h('span', { className: 'sa-dangerGlyph', 'aria-hidden': 'true' }, '×'), t('delete'))
+  return h('div', { className: 'sa-row' },
+    h('div', { className: 'sa-rowTop' },
+      h('div', { className: 'sa-rowMain' },
+        /* The full id on hover is the Host's own tooltip, not a browser title. */
+        h(Tip, { label: row.id, side: 'bottom', delayMs: 300, portal: true },
+          h('div', { className: 'sa-rowTitle' }, typeof row.title === 'string' && row.title !== '' ? row.title : t('untitled'))),
+        h('div', { className: 'sa-rowMeta' }, meta.map((part, index) => h(Fragment, { key: index },
+          index > 0 ? h('span', { className: 'sa-dot', 'aria-hidden': 'true' }) : null,
+          h('span', null, part))))),
+      h('div', { className: 'sa-rowActions' },
+        button('ghost', detail === undefined ? t('details') : t('detailsClose'), () => onToggleDetails(row.id), {
+          'aria-expanded': detail === undefined ? 'false' : 'true',
+        }),
+        row.archived === true
+          ? button('outline', t('unarchive'), () => props.onUnarchive(row.id))
+          : button('ghost', t('archive'), () => props.onArchive(row.id)),
+        /* A disabled button swallows hover, so the refusal hint rides a span anchor
+         * the Host tooltip can track; the sr-only copy keeps the screen-reader path. */
+        hint === null ? deleteButton : h(Tip, { label: hint, side: 'bottom', delayMs: 300, portal: true },
+          h('span', { className: 'sa-tipAnchor' }, deleteButton)),
+        hint === null ? null : h('span', { id: hintId, className: 'sa-srOnly' }, hint))),
+    h(DetailsPanel, {
+      detail,
+      t,
+      onClose: () => onToggleDetails(row.id),
+      onOpenDir: props.onOpenDir,
+    }))
+}
+
+/* Memoized so opening a details panel, ticking the cascade box or showing one
+ * action's progress repaints only the rows whose own props changed. The page
+ * passes stable callbacks (useCallback over a latest-values ref) and keeps the
+ * same row object for every untouched Session; `keepOrder` and the local moves
+ * preserve those references. React builds without `memo` (the test stand-ins)
+ * fall back to the plain function. */
+const SessionRow = typeof React.memo === 'function' ? React.memo(SessionRowView) : SessionRowView
+
+function SessionGroup(props) {
+  const { group, t, details } = props
+  const allRows = Array.isArray(group.rows) ? group.rows : []
+  /* Long archives are rendered in pages of RENDER_LIMIT rows: the list is the
+   * page's whole DOM budget, so an 800-Session archive must not mount 800 rows
+   * (and their tooltips) on first paint. The count in the heading still names
+   * the full group; the "show more" button reveals the next page. */
+  const limit = typeof props.limit === 'number' && props.limit > 0 ? props.limit : allRows.length
+  const rows = allRows.length > limit ? allRows.slice(0, limit) : allRows
+  const children = []
+  rows.forEach((row, index) => {
+    if (index > 0) children.push(h('div', { key: 'divider:' + row.id, className: 'sa-divider' }))
+    children.push(h(SessionRow, {
+      key: row.id,
+      row,
+      t,
+      detail: details[row.id],
+      onToggleDetails: props.onToggleDetails,
+      onArchive: props.onArchive,
+      onUnarchive: props.onUnarchive,
+      onDelete: props.onDelete,
+      onOpenDir: props.onOpenDir,
+    }))
+  })
+  const remaining = allRows.length - rows.length
+  const more = remaining > 0 && typeof props.onShowMore === 'function'
+    ? h('div', { className: 'sa-more' }, h(Btn, { variant: 'ghost', size: 'sm', onClick: props.onShowMore }, t('loadMoreRows', { n: remaining })))
+    : null
+  return h('section', { className: 'sa-group' },
+    h('div', { className: 'sa-groupHead' },
+      h('h3', { className: 'sa-groupTitle' }, group.title),
+      h('span', { className: 'sa-groupCount' }, String(allRows.length))),
+    rows.length === 0 ? h('p', { className: 'sa-empty' }, group.empty) : h('div', { className: 'sa-card' }, children, more))
+}
+
+/* The last list this page painted. Kept outside the component so a remount (slot
+ * re-registration, panel reopen, a workspace baseline swap) repaints the same rows
+ * immediately instead of flashing the loading state. The same reason holds for the
+ * filter and for the open footprint panels: both snapping back would read as a
+ * page refresh. */
+let lastView = null
+let lastFilter = 'all'
+let lastDetails = {}
+
+/* The inherited-queue notice belongs to the queue, not to the mount: keep it
+ * outside the component so leaving and re-entering the page does not explain the
+ * same pending sessions again. Cleared when the queue drains. */
+let pendingNoticeShown = false
+
+/* Keep the order the reader is already looking at. The server decides which rows
+ * exist and what they say; a row this document already shows keeps its place, so
+ * an accepted action does not get a second reflow when the list comes back. */
+function keepOrder(previous, next) {
+  if (!Array.isArray(previous) || previous.length === 0) return next
+  const fresh = new Map(next.map((row) => [row.id, row]))
+  const merged = []
+  for (const row of previous) {
+    const updated = fresh.get(row.id)
+    if (updated === undefined) continue
+    merged.push(updated)
+    fresh.delete(row.id)
+  }
+  for (const row of next) if (fresh.has(row.id)) merged.push(row)
+  return merged
+}
+
+function NoticeOverlay(props) {
+  const value = props.useNotice((snapshot) => snapshot)
+  if (value === null || value === undefined || typeof value.text !== 'string') return null
+  return h(Pop, {
+    key: String(value.seq),
+    text: value.text,
+    ...(value.tone === 'success' ? { tone: 'success' } : {}),
+    onDone: dismissNotice,
+  })
+}

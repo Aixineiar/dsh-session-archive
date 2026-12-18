@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session archive",
+    "description": "Manage archived Sessions from one settings page: archive everything, unarchive in bulk, or delete a Session's log generations, projection cache and accounting; the sidebar Session menu deletes a Session too, and works while it is still open."
+  }
+}

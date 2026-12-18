@@ -1,0 +1,8 @@
+# Archive manager bundle.
+#
+# One Host row serves the settings page's JSON route; the package's `dsh.client`
+# declaration loads the browser half that renders the page in the settings
+# panel. Nothing in this bundle replaces a shipped row.
+- insert:
+    - id: session-archive
+      name: '@aixineiar/dsh-session-archive'

@@ -1,0 +1,386 @@
+// @fragment delete — the delete request, the row-menu entry and its confirmation.
+/* A delete is offered on two surfaces: the settings page (a selection) and a
+ * Session row's "..." menu (one Session, including one that is open right now).
+ * Both send the same request, in the same slices, and read the same four answer
+ * lists, so the difference between them is the arguments, not the code. */
+
+/** The per-Session answer lists a delete response may carry. */
+const DELETE_LISTS = ['deleted', 'deferred', 'failed', 'partial']
+
+/* The context menu draws its glyphs through the `contextMenu.icon` keyed slot, so
+ * the row names its own icon key instead of importing the shipped `workspace.*` one. */
+const DELETE_ICON_KEY = 'session-archive.delete'
+
+/** The glyph behind {@link DELETE_ICON_KEY}; a Host without it renders the label alone. */
+function DeleteIconSlot(props) {
+  return IconTrash === null ? null : h(IconTrash, { size: typeof props.size === 'number' ? props.size : 14 })
+}
+
+/**
+ * Send one delete request, folded across the route's body cap.
+ *
+ * The Session this document is *showing* is offered a QUIET archive first:
+ * deleting its log makes the Host mark it `removed`, which locks the composer but
+ * leaves the conversation on screen. A Client lets go of its current Session on
+ * exactly one signal — an archive write — so the pane is given that signal before
+ * the log disappears when the Host allows it without stopping anything. When the
+ * quiet archive is refused (active work, schedule tasks) this document does NOT
+ * fall back to the stopActivity form: cancelling a Turn, job or subagent is
+ * irreversible, and it must never happen before the server admitted the delete.
+ * The delete then reports its own refusal (`running`/`active`) and the work is
+ * left untouched. A delete that fails after a quiet archive was taken gets that
+ * archive back.
+ * @param ids - Session ids to delete.
+ * @param options - `{ force, cascade, onSlice, leaveOpen }`; `onSlice` receives the
+ *   per-slice payload and the progress the caller paints; `leaveOpen: false` skips
+ *   the view hand-off (a caller that has no main pane to close).
+ * @returns `{ deleted, deferred, failed, partial }`, accumulated in request order.
+ */
+async function deleteSessions(ids, options = {}) {
+  const outcome = { deleted: [], deferred: [], failed: [], partial: [] }
+  const closed = options.leaveOpen === false ? [] : await leaveDeletedViews(ids)
+  try {
+    const slices = batchesOf(ids, CHUNK)
+    for (let index = 0; index < slices.length; index += 1) {
+      const payload = await callApi({
+        op: 'delete',
+        ids: slices[index],
+        cascade: options.cascade === true,
+        ...(options.force === true ? { force: true } : {}),
+      })
+      for (const key of DELETE_LISTS) {
+        if (Array.isArray(payload[key])) outcome[key].push(...payload[key])
+      }
+      if (typeof options.onSlice === 'function') {
+        options.onSlice(payload, { done: Math.min(ids.length, (index + 1) * CHUNK), total: ids.length })
+      }
+    }
+    /* A refused id is exactly the Session the delete could not touch, so the archive
+     * this call added for the view is given back. A `deleted` row is already out of
+     * the archive set (the Host unarchives it), and a `partial` row keeps its entry
+     * on purpose: that entry is the retry handle. */
+    const refused = closed.filter((id) => outcome.failed.some((item) => item.id === id)
+      && outcome.deleted.every((item) => item.id !== id))
+    await restoreViews(refused)
+    return outcome
+  } catch (error) {
+    /* The run did not finish at all: nothing was reported deleted, so every archive
+     * this call added is ours to undo. */
+    await restoreViews(closed)
+    throw error
+  }
+}
+
+/**
+ * Whether the main pane is showing one Session right now.
+ * @param sessions - the Client Session service, when the deployment has one.
+ * @param id - Session id.
+ * @returns the main-view reference count; 0 when unknown.
+ */
+function mainViewCount(sessions, id) {
+  try {
+    const info = sessions.retainInfo(id).getSnapshot()
+    return typeof info?.retainedBy?.mainView === 'number' ? info.retainedBy.mainView : 0
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * Make the main pane leave the Sessions a delete is about to remove.
+ *
+ * The pane holds a reference to the Session it shows, and deleting the log does not
+ * release it; the Host only flags the Session `removed`. An archive write is the one
+ * navigation a bundle may ask for that clears the current selection, so the ids on
+ * screen enter the archive set first, through the quiet form only. A Session with
+ * active work or active schedule tasks refuses that write; this document then
+ * leaves the pane and the work alone and lets the delete report its refusal. It
+ * never pre-cancels work with the stopActivity form.
+ * @param ids - Session ids the caller is deleting.
+ * @returns the ids this call archived, for the failure path to undo.
+ */
+async function leaveDeletedViews(ids) {
+  const work = clientService(clientCtx, 'uiWorkspace')
+  const sessions = clientService(clientCtx, 'sessions')
+  if (work === undefined || sessions === undefined) return []
+  const left = []
+  for (const id of ids) {
+    if (mainViewCount(sessions, id) === 0) continue
+    try {
+      await work.archiveSession(id)
+      left.push(id)
+    } catch {
+      /* Refused (active work, active schedule tasks, unknown Session): do NOT try
+       * `archiveSession(id, { stopActivity: true })`. That cancels Turns, jobs and
+       * subagents irreversibly and the delete can still fail afterwards, leaving
+       * the user with "deletion failed" and lost work. The page stays where it is;
+       * the delete that follows reports the same refusal in its own words. */
+    }
+  }
+  return left
+}
+
+/**
+ * Take back the archives `leaveDeletedViews` added.
+ * @param ids - ids this document archived for the view.
+ */
+async function restoreViews(ids) {
+  if (ids.length === 0) return
+  const work = clientService(clientCtx, 'uiWorkspace')
+  if (work === undefined) return
+  for (const id of ids) {
+    try {
+      await work.unarchiveSession(id)
+    } catch {
+      /* the row stays in the archived group, where the page can restore it */
+    }
+  }
+}
+
+/**
+ * One sentence for a finished delete, from the lists every caller gets.
+ * @param t - the page reader.
+ * @param outcome - `{ deleted, failed, partial }` as {@link deleteSessions} folds it.
+ * @returns `{ text, tone }` for {@link notify}.
+ */
+function deleteSummary(t, outcome) {
+  let bytes = 0
+  for (const item of outcome.deleted) if (typeof item.bytes === 'number') bytes += item.bytes
+  /* A deleted row can carry the schedule summary: tasks the Host could not
+   * remove stay in the scheduler. The preview already said which tasks were
+   * removable; a failed removal is a fact the toast must not hide behind a
+   * plain "deleted". */
+  let scheduleFailed = 0
+  for (const item of outcome.deleted) {
+    const schedule = item?.schedule
+    if (schedule !== null && typeof schedule === 'object' && typeof schedule.failed === 'number' && schedule.failed > 0) {
+      scheduleFailed += schedule.failed
+    }
+  }
+  /* A leftover the same run already failed on is reported once, by the failure. */
+  const stuck = outcome.partial.filter((item) => outcome.failed.every((entry) => entry.id !== item.id))
+  const notes = []
+  if (outcome.failed.length > 0) notes.push(t('deletePartial', { n: outcome.deleted.length, m: outcome.failed.length }))
+  else if (outcome.deleted.length === 0 && outcome.deferred.length === 0) notes.push(t('reasonNothingToDelete'))
+  else {
+    if (outcome.deleted.length > 0) notes.push(t('deletedDone', { n: outcome.deleted.length, size: sizeText(bytes) }))
+    if (stuck.length > 0) notes.push(t('deleteAccounting', { n: stuck.length }))
+  }
+  /* A deferred row is work queued until the Session closes, not a failure and not
+   * nothing: the batch feedback names it so the reader knows where the row went. */
+  if (outcome.deferred.length > 0) notes.push(t('deleteDeferred', { n: outcome.deferred.length }))
+  if (scheduleFailed > 0) notes.push(t('deleteScheduleFailed', { n: scheduleFailed }))
+  return {
+    text: notes.join(' · '),
+    tone: outcome.failed.length > 0 ? 'error' : (notes.length > 1 || scheduleFailed > 0 ? 'default' : 'success'),
+  }
+}
+
+/* One confirmation request, like the notice: the row menu raises it, the overlay
+ * renders it, and neither owns the other's state. `seq` keys a remount, so a second
+ * request starts from a clean form instead of inheriting the first one's busy flag. */
+const deleteRequest = createStore({
+  id: null,
+  title: '',
+  seq: 0,
+  phase: 'ready',
+  sessions: 1,
+  resident: false,
+  bytes: 0,
+  files: 0,
+  rewind: 0,
+  spill: 0,
+  cacheBackups: 0,
+  children: 0,
+  keptChildren: 0,
+  schedule: 0,
+  scheduleDrop: 0,
+  unknown: 0,
+  error: null,
+})
+
+/**
+ * Raise the confirmation for one Session. The read-only dry run is the single
+ * source for WHAT this delete removes (the row menu sends `cascade:false`, so
+ * only subagent descendants follow the Session — an archived ordinary child is
+ * kept); the footprint read adds the side-effect detail the dialog quotes (log
+ * bytes/files, rewind snapshots, spill, projection-cache backups, schedule
+ * bindings, lock/unknown entries). Both fill the numbers in while the dialog is
+ * already open, and the confirm button stays disabled until both answered.
+ * @param sessionId - Session the row shows.
+ * @param displayTitle - the row's title, echoed back for the reader.
+ */
+function askSessionDelete(sessionId, displayTitle) {
+  let seq = 0
+  deleteRequest.update((state) => {
+    state.id = sessionId
+    state.title = displayTitle
+    state.seq = (typeof state.seq === 'number' ? state.seq : 0) + 1
+    seq = state.seq
+    state.phase = 'loading'
+    state.sessions = 1
+    state.resident = false
+    state.bytes = 0
+    state.files = 0
+    state.rewind = 0
+    state.spill = 0
+    state.cacheBackups = 0
+    state.children = 0
+    state.keptChildren = 0
+    state.schedule = 0
+    state.scheduleDrop = 0
+    state.unknown = 0
+    state.error = null
+  })
+  Promise.all([
+    callApi({ op: 'delete', ids: [sessionId], dryRun: true, cascade: false, force: true }),
+    callApi({ op: 'footprint', ids: [sessionId] }),
+  ]).then(([plan, detail]) => {
+    const planned = Array.isArray(plan?.planned) ? plan.planned : []
+    const refused = Array.isArray(plan?.failed) ? plan.failed : []
+    const foot = Array.isArray(detail?.items) && detail.items[0] !== null && typeof detail.items[0] === 'object' ? detail.items[0] : {}
+    const self = planned.find((entry) => entry?.id === sessionId)
+    deleteRequest.update((state) => {
+      /* A newer request (even one for the same id) owns the dialog now; a late
+       * answer from an older generation must not rewrite it. */
+      if (state.id !== sessionId || state.seq !== seq) return
+      if (planned.length === 0) {
+        state.phase = 'failed'
+        state.error = { code: typeof refused[0]?.error === 'string' ? refused[0].error : 'nothing-to-delete' }
+        return
+      }
+      const schedule = Array.isArray(foot.schedule) ? foot.schedule : []
+      state.phase = 'ready'
+      state.sessions = planned.length
+      state.children = Math.max(0, planned.length - 1)
+      state.resident = foot.resident === true || self?.resident === true
+      state.bytes = typeof foot.bytes === 'number' ? foot.bytes : (typeof self?.bytes === 'number' ? self.bytes : 0)
+      state.files = Array.isArray(foot.files) ? foot.files.length : countOf(self?.files)
+      state.rewind = typeof foot.rewind?.files === 'number' ? foot.rewind.files : (typeof self?.rewind?.files === 'number' ? self.rewind.files : 0)
+      state.spill = typeof foot.spill?.files === 'number' ? foot.spill.files : (typeof self?.spill?.files === 'number' ? self.spill.files : 0)
+      state.cacheBackups = typeof foot.cacheBackups === 'number' ? foot.cacheBackups : 0
+      /* The Host's footprint reports keptChildren as an id array (an older
+       * shape was a count), so accept either: an array's length is the number
+       * of archived child Sessions this forced row delete keeps. */
+      state.keptChildren = Array.isArray(foot.keptChildren)
+        ? foot.keptChildren.length
+        : (typeof foot.keptChildren === 'number' ? foot.keptChildren : 0)
+      state.schedule = typeof foot.schedule === 'number' ? foot.schedule : schedule.length
+      state.scheduleDrop = Array.isArray(foot.schedule) ? schedule.filter((binding) => binding?.removable === true).length : 0
+      state.unknown = Array.isArray(foot.unknown) ? foot.unknown.length : 0
+    })
+  }).catch((error) => {
+    deleteRequest.update((state) => {
+      if (state.id !== sessionId || state.seq !== seq) return
+      state.phase = 'failed'
+      state.error = error
+    })
+  })
+}
+
+function dismissDelete() {
+  deleteRequest.update((state) => {
+    state.id = null
+  })
+}
+
+/**
+ * The Session row's "..." entry, directly under the archive toggle.
+ * @param props - the row owner share, the menu open state and the locale seat.
+ * @returns one menu row.
+ */
+function SessionDeleteMenuItem(props) {
+  /* The open-state pair is the slot's declared hook; a Host build that stopped
+   * providing it must still get a working row rather than a broken menu. */
+  const [, setMenuOpen] = typeof props.useMenuOpenState === 'function' ? props.useMenuOpenState() : [false, () => {}]
+  const t = makeReader(props.t)
+  return h(MenuRow, {
+    danger: true,
+    icon: IconTrash === null ? undefined : h(IconTrash, { size: 14 }),
+    onSelect: () => {
+      setMenuOpen(false)
+      askSessionDelete(props.sessionId, props.displayTitle)
+    },
+  }, t('menuDelete'))
+}
+
+/**
+ * The `shell.overlay` half: nothing while no request is pending.
+ * @param props - the request hook and the locale seat.
+ * @returns the open dialog, or null.
+ */
+function SessionDeleteOverlay(props) {
+  const request = props.useDeleteRequest((state) => state)
+  if (request.id === null || request.id === undefined) return null
+  return h(SessionDeleteConfirm, { key: String(request.seq), request, t: makeReader(props.t) })
+}
+
+/** One request's dialog: its busy and error state die with it. */
+function SessionDeleteConfirm(props) {
+  const { request, t } = props
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState(null)
+  const close = () => {
+    if (busy !== true) dismissDelete()
+  }
+  const confirm = () => {
+    /* The confirmation gate: only a READY preview may be confirmed. A loading or
+     * failed read leaves the button disabled, and the handler refuses too, so an
+     * Enter key or a programmatic click cannot bypass the impact preview. */
+    if (busy === true || request.phase !== 'ready') return
+    setBusy(true)
+    setError(null)
+    /* Forced: this surface offers the delete without archiving first, and it must
+     * work while the Session is open. */
+    deleteSessions([request.id], { force: true }).then((outcome) => {
+      setBusy(false)
+      dismissDelete()
+      const summary = deleteSummary(t, outcome)
+      notify(summary.text, summary.tone)
+    }).catch((reason) => {
+      setBusy(false)
+      setError(failureText(t, reason))
+    })
+  }
+  return dialogOf(t, {
+    onClose: close,
+    title: t('menuDelete'),
+    footer: [
+      h(Btn, { variant: 'ghost', size: 'sm', onClick: close, disabled: busy }, t('cancel')),
+      h(Btn, {
+        variant: 'primary',
+        size: 'sm',
+        className: 'sa-danger',
+        disabled: busy || request.phase !== 'ready',
+        onClick: confirm,
+      }, t('deleteConfirm')),
+    ],
+    body: [
+      h('p', { className: 'sa-modalText' }, request.title === '' ? t('untitled') : request.title),
+      request.phase === 'loading' ? h('p', { className: 'sa-modalHint' }, t('loading')) : null,
+      request.phase === 'failed'
+        ? h('p', { className: 'sa-modalHint', role: 'alert' }, failureText(t, request.error))
+        : null,
+      request.phase !== 'ready' ? null : (request.bytes > 0
+        ? h('p', { className: 'sa-modalText' }, t('deleteBody', { n: request.sessions, size: sizeText(request.bytes) }))
+        : h('p', { className: 'sa-modalText' }, t('deleteNoFiles', { n: request.sessions }))),
+      request.files > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteFiles', { n: request.files })) : null,
+      request.rewind > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteRewind', { n: request.rewind })) : null,
+      request.spill > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteSpill', { n: request.spill })) : null,
+      request.cacheBackups > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteCacheBackups', { n: request.cacheBackups })) : null,
+      /* Subagent Sessions are not reachable from the sidebar: the dry-run count
+       * is the only way the reader learns they leave with this one. An archived
+       * ordinary child is NOT among them (cascade:false keeps it). */
+      request.children > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteChildren', { n: request.children })) : null,
+      request.keptChildren > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteChildrenKept', { n: request.keptChildren })) : null,
+      request.unknown > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteUnknown', { n: request.unknown })) : null,
+      request.schedule > 0
+        ? h('p', { className: 'sa-modalHint' }, t('deleteSchedule', { n: request.scheduleDrop, m: request.schedule - request.scheduleDrop }))
+        : null,
+      /* The one fact this dialog must not hide: the Session stays in memory. */
+      request.resident ? h('p', { className: 'sa-modalHint' }, t('deleteForced')) : null,
+      busy ? h('p', { className: 'sa-modalHint', role: 'status' }, t('busy')) : null,
+      error === null ? null : h('p', { className: 'sa-modalHint', role: 'alert' }, error),
+    ],
+  })
+}

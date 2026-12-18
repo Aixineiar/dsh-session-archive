@@ -1,0 +1,80 @@
+// @fragment base — host modules, element factory, namespace and route address.
+
+/* React is the only module this bundle asks the Host for. Every control and
+ * glyph is supplied by the page itself, so a Host composition without the
+ * private UI-primitives package (or the optional client store) still renders
+ * the whole settings page instead of depending on non-baseline modules. */
+const React = require('react')
+const h = React.createElement
+const Fragment = React.Fragment
+
+/* Wire protocol constants are injected at build time from ./lib/protocol.js —
+ * the same module ./lib/route.js imports — so the two halves cannot drift. */
+const PROTOCOL = __PROTOCOL__
+const NS = 'settings.sessionArchive'
+const PLUGIN_ID = __PLUGIN_ID__
+const FILTER_ID = PLUGIN_ID + '-filter'
+const API_PATH = PROTOCOL.routePath
+const TOKEN_HEADER = PROTOCOL.tokenHeader
+/* The route caps a request body at 64 KiB, so a bulk action travels in slices;
+ * the toolbar reports how far it got instead of freezing on one long call. */
+const CHUNK = 25
+
+/* A prefix-stripping reverse proxy (`--public-url https://app.example/ui/`) keeps
+ * the browser under /ui/: a root-absolute URL would escape the prefix. Every URL
+ * this page builds is therefore document-relative — the same rule the Host's
+ * own open-in-app launcher follows. MODULE_SRC is only the fallback base for a
+ * document stub without `baseURI`; the live page always reads `document.baseURI`. */
+function directoryBase(href) {
+  try {
+    const url = new URL(href)
+    url.search = ''
+    url.hash = ''
+    if (!url.pathname.endsWith('/')) {
+      const last = url.pathname.slice(url.pathname.lastIndexOf('/') + 1)
+      if (!last.includes('.')) url.pathname += '/'
+    }
+    return url.href
+  } catch {
+    return href
+  }
+}
+const BASE_URL = (function () {
+  try {
+    if (typeof document !== 'undefined' && document !== null && typeof document.baseURI === 'string' && document.baseURI !== '') {
+      return directoryBase(document.baseURI)
+    }
+  } catch {
+    /* fall through to the script origin */
+  }
+  if (MODULE_SRC !== '') {
+    try {
+      return new URL('/', MODULE_SRC).href
+    } catch {
+      /* fall through */
+    }
+  }
+  try {
+    if (typeof window !== 'undefined' && window.location !== undefined && typeof window.location.href === 'string' && window.location.href !== '') {
+      return directoryBase(window.location.href)
+    }
+  } catch {
+    /* fall through */
+  }
+  return 'http://localhost/'
+})()
+
+/** Resolve one document-relative path against the page base (never root-absolute). */
+function resolveFromBase(relativePath) {
+  try {
+    return new URL(relativePath, BASE_URL).href
+  } catch {
+    return '/' + relativePath
+  }
+}
+const API_URL = resolveFromBase(String(API_PATH).replace(/^\/+/, ''))
+/* The live channel asks for itself by query, not by `Accept`: a proxy is free to
+ * rewrite or drop a request header, and the route cannot tell the two cases
+ * apart. `API_URL` may be absolute or the bare path above, so the separator is
+ * chosen instead of assumed. */
+const STREAM_URL = API_URL + (API_URL.includes('?') ? '&' : '?') + 'stream=1'

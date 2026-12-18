@@ -1,0 +1,207 @@
+// @fragment archive-hooks — stateful and pure helpers lifted out of ArchiveSection.
+/* These live in their own fragment so the section component reads as composition:
+ * the details store owns its request generations, the paging store owns the
+ * rendered-row budget, and the preview shaping is a pure function of the Host's
+ * dry-run rows. Hook ORDER is part of the contract with the seeded page tests:
+ * `useArchiveDetails` replaces the old ninth useState at exactly that position,
+ * and `useRowPaging` replaces the old trailing visibleLimit state. */
+
+/* How many rows one group renders per page. */
+const RENDER_LIMIT = 50
+
+/**
+ * The list read half of the page: its loading phase, last painted data, failure
+ * sentence, refresh sequence and view revision. It owns the mount effect, the
+ * 150 ms follow-route wake (SSE + focus/visibility) and the stale-answer guards,
+ * so the section component never touches the request sequence itself.
+ *
+ * Hook order is part of the seeded-test contract: the three useState calls below
+ * are the first three state slots ArchiveSection always had.
+ * @param tRef - ref carrying the latest translator.
+ * @param noticeSink - ref whose `.current(info)` raises the one-time inherited
+ *   queue notice; it is filled after the section's pendingInfo state exists.
+ * @returns `{ alive, phase, data, setData, failure, refresh, viewRevision }`.
+ */
+function useArchiveData(tRef, noticeSink) {
+  const alive = React.useRef(true)
+  const [phase, setPhase] = React.useState(lastView === null ? 'loading' : 'ready')
+  const [data, setData] = React.useState(lastView)
+  const [failure, setFailure] = React.useState(null)
+  /* Two counters keep a slow answer from undoing the page: `refreshSeq` drops a
+   * list a later refresh already replaced, `viewRevision` drops one that started
+   * before a change this document applied itself. */
+  const refreshSeq = React.useRef(0)
+  const viewRevision = React.useRef(0)
+  const refreshRef = React.useRef(null)
+  const refresh = React.useCallback(async () => {
+    refreshSeq.current += 1
+    const seq = refreshSeq.current
+    const revision = viewRevision.current
+    try {
+      const payload = await callApi({ op: 'list' })
+      if (alive.current !== true || seq !== refreshSeq.current || revision !== viewRevision.current) return
+      const previous = lastView
+      const next = {
+        active: keepOrder(previous === null ? [] : previous.active, Array.isArray(payload.active) ? payload.active : []),
+        archived: keepOrder(previous === null ? [] : previous.archived, Array.isArray(payload.archived) ? payload.archived : []),
+        untrackedStored: typeof payload.untrackedStored === 'number' ? payload.untrackedStored : 0,
+        untrackedLive: typeof payload.untrackedLive === 'number' ? payload.untrackedLive : 0,
+        pendingDeletion: Array.isArray(payload.pendingDeletion) ? payload.pendingDeletion : [],
+        partial: Array.isArray(payload.partial) ? payload.partial : [],
+        residueCount: typeof payload.residue?.count === 'number' ? payload.residue.count : 0,
+        orphanCount: typeof payload.orphans?.count === 'number' ? payload.orphans.count : 0,
+        cacheMissingCount: typeof payload.cacheMissing?.count === 'number' ? payload.cacheMissing.count : 0,
+      }
+      lastView = next
+      setData(next)
+      setFailure(null)
+      setPhase('ready')
+      /* The queue explains itself once per document, not on every mount. */
+      if (next.pendingDeletion.length === 0) pendingNoticeShown = false
+      else if (pendingNoticeShown === false) {
+        pendingNoticeShown = true
+        if (noticeSink !== null && noticeSink !== undefined && typeof noticeSink.current === 'function') {
+          noticeSink.current({ count: next.pendingDeletion.length })
+        }
+      }
+    } catch (error) {
+      if (alive.current !== true || seq !== refreshSeq.current || revision !== viewRevision.current) return
+      /* A coded refusal (the route declined the handshake) and a dead route both
+       * end here; `failureText` is the one place that decides which sentence the
+       * reader gets, so a 403 never reads as a generic list failure. */
+      if (error?.transport === true) setFailure(failureText(tRef.current, error))
+      else if (error?.code === 'archive-state-unavailable') setFailure(tRef.current('archiveUnavailable'))
+      else setFailure(tRef.current('loadFailed', { reason: failureText(tRef.current, error) }))
+      setPhase('failed')
+    }
+  }, [])
+  refreshRef.current = refresh
+  React.useEffect(() => {
+    alive.current = true
+    refresh()
+    return () => {
+      alive.current = false
+    }
+  }, [refresh])
+  React.useEffect(() => followRoute(() => refreshRef.current()), [])
+  return { alive, phase, data, setData, failure, refresh, viewRevision }
+}
+
+/**
+ * The expandable details panels: one entry per open Session (`loading`, then
+ * `ready` or `failed`), cached outside the component so a remount picks up where
+ * the reader stopped. Each open()/close() bumps a per-id generation token; an
+ * answer is applied only when it still belongs to the newest generation, so a
+ * closed panel is not reopened and an A→B→A sequence cannot let the first A's
+ * late response overwrite the second one.
+ * @param alive - ref whose `.current` is false after unmount.
+ * @returns `{ details, toggleDetails }`.
+ */
+function useArchiveDetails(alive) {
+  const [details, setDetailsState] = React.useState(lastDetails)
+  const detailRequest = React.useRef({})
+  const setDetails = (update) => setDetailsState((previous) => {
+    const next = typeof update === 'function' ? update(previous) : update
+    const cache = {}
+    for (const [id, entry] of Object.entries(next)) {
+      if (entry !== null && typeof entry === 'object' && entry.state !== 'loading') cache[id] = entry
+    }
+    lastDetails = cache
+    return next
+  })
+  const toggleDetails = async (id) => {
+    const tokens = detailRequest.current
+    if (details[id] !== undefined) {
+      /* Closing invalidates any read still in flight for this id. */
+      tokens[id] = (tokens[id] ?? 0) + 1
+      setDetails((previous) => {
+        const next = { ...previous }
+        delete next[id]
+        return next
+      })
+      return
+    }
+    const token = (tokens[id] ?? 0) + 1
+    tokens[id] = token
+    setDetails((previous) => ({ ...previous, [id]: { state: 'loading' } }))
+    try {
+      const payload = await callApi({ op: 'footprint', ids: [id] })
+      if (alive.current !== true || tokens[id] !== token) return
+      setDetails((previous) => {
+        if (tokens[id] !== token) return previous
+        return { ...previous, [id]: { state: 'ready', item: Array.isArray(payload.items) ? payload.items[0] : null } }
+      })
+    } catch (error) {
+      if (alive.current !== true || tokens[id] !== token) return
+      setDetails((previous) => {
+        if (tokens[id] !== token) return previous
+        return { ...previous, [id]: { state: 'failed', code: error?.code } }
+      })
+    }
+  }
+  return { details, toggleDetails }
+}
+
+/**
+ * The rendered-row budget for long archives: each group paints at most
+ * `visibleLimit` rows, "show more" adds one page, and switching filters starts
+ * over from the first page.
+ * @param step - rows added per page (defaults to RENDER_LIMIT).
+ * @returns `{ visibleLimit, showMore, reset }`.
+ */
+function useRowPaging(step) {
+  const size = typeof step === 'number' && step > 0 ? step : RENDER_LIMIT
+  const [visibleLimit, setVisibleLimit] = React.useState(size)
+  const showMore = React.useCallback(() => {
+    setVisibleLimit((previous) => previous + size)
+  }, [])
+  const reset = React.useCallback(() => {
+    setVisibleLimit(size)
+  }, [])
+  return { visibleLimit, showMore, reset }
+}
+
+/**
+ * Shape one Host dry-run plan row into the small numeric record the dialog and
+ * manifest carry: only numbers travel to the browser's dialog state (file names,
+ * lock lists and unknown entries stay on the Host side of the route).
+ */
+function previewItemOf(item) {
+  return {
+    id: item.id,
+    kind: item.kind,
+    bytes: typeof item.bytes === 'number' ? item.bytes : 0,
+    files: countOf(item.files),
+    derived: countOf(item.derived),
+    unknown: countOf(item.unknown),
+    rewind: typeof item.rewind?.files === 'number' ? item.rewind.files : 0,
+    spill: typeof item.spill?.files === 'number' ? item.spill.files : 0,
+    /* Why this row is in the plan: a cascaded subagent child always leaves, an
+     * archived child only when the toggle is on, and null is the user's pick. */
+    taken: item.taken === 'subagent' ? 'subagent' : (item.taken === 'child' ? 'child' : null),
+    /* Residency is what the dialog warns about; a forced preview no longer
+     * reports it as a deferral, so the plan row is the only place it lives. */
+    resident: item.resident === true,
+    /* Schedule bindings are disclosed as two numbers: how many tasks the delete
+     * can actually drop and how many stay. `removable` is the Host's own answer,
+     * folding in the role, the task status and whether the scheduler service is
+     * reachable, so the dialog never promises a removal the delete will skip. */
+    schedule: Array.isArray(item.schedule) ? item.schedule.length : 0,
+    scheduleDrop: Array.isArray(item.schedule)
+      ? item.schedule.filter((binding) => binding?.removable === true).length
+      : 0,
+    /* Projection-cache backups are part of what the delete frees. */
+    cacheBackups: typeof item.cacheBackups === 'number' ? item.cacheBackups : 0,
+  }
+}
+
+/** Sum one same-source preview plan into the view the delete dialog quotes. */
+function summarizePreview(items) {
+  return {
+    items,
+    totals: manifestTotals(items),
+    resident: items.filter((item) => item.resident === true).length,
+    derived: items.filter((item) => item.taken === 'subagent').length,
+    children: items.filter((item) => item.taken === 'child').length,
+  }
+}

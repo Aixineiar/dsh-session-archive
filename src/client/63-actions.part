@@ -1,0 +1,72 @@
+// @fragment actions — folder launcher, workspace batch.
+/* Small surfaces that reach beyond the plugin's own route: the Host's official
+ * open-in-app launcher. It degrades to a coded notice instead of a raw failure,
+ * and never invents a Host path — the folder opener only ever launches a
+ * directory the plugin's own route resolved for a Session id. Copying the
+ * Session id is the shell's native menu action; this plugin does not duplicate
+ * it. */
+
+/**
+ * Open one Session's WORKSPACE folder through the Host's official open-in-app
+ * route — the same directory and the same launcher the shell's own "open in app"
+ * Session menu uses.
+ *
+ * The path comes from the plugin route's `openDir` (resolved from the Host's own
+ * workspace registry / Session header, never from this document); the launcher is
+ * the Host's verified catalog entry for this platform's file manager. A Host
+ * without the open-in-app plugin answers 404, which becomes the "no launcher"
+ * notice rather than a crash.
+ */
+async function openSessionDir(id, t) {
+  let resolved
+  try {
+    resolved = await callApi({ op: 'openDir', ids: [id] })
+  } catch (error) {
+    notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+    return
+  }
+  /* Document-relative, exactly like the Host's own open-in-app menu: a
+   * root-absolute path would drop the `/ui/` prefix of a `--public-url`
+   * deployment. */
+  const appsUrl = resolveFromBase('open-in-app/apps')
+  const openUrl = resolveFromBase('open-in-app/open')
+  let apps = []
+  try {
+    const response = await fetch(appsUrl, { cache: 'no-store', credentials: 'same-origin' })
+    if (response.ok === true) {
+      const payload = await response.json()
+      apps = Array.isArray(payload?.apps) ? payload.apps : []
+    }
+  } catch {
+    apps = []
+  }
+  const app = ['explorer', 'finder', 'filemanager'].find((candidate) => apps.includes(candidate))
+  if (app === undefined) {
+    notify(t('openDirUnavailable'), 'error')
+    return
+  }
+  try {
+    const response = await fetch(openUrl, {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ app, path: resolved.path }),
+    })
+    if (response.ok !== true) throw new Error('launch refused')
+    notify(t('openDir'), 'success')
+  } catch {
+    notify(t('openDirFailed'), 'error')
+  }
+}
+
+/** Archive one workspace's Sessions by its registry id (workspace row menu). */
+function archiveWorkspaceSessions(workspaceId, t) {
+  callApi({ op: 'archiveWorkspace', workspaceId }).then((payload) => {
+    const done = Array.isArray(payload.done) ? payload.done.length : 0
+    const skipped = Array.isArray(payload.skipped) ? payload.skipped.length : 0
+    notify(t('archivedDone', { n: done }) + (skipped > 0 ? t('archivedSkipped', { n: skipped, a: 0 }) : ''), skipped > 0 ? 'default' : 'success')
+  }).catch((error) => {
+    notify(t('actionFailed', { reason: failureText(t, error) }), 'error')
+  })
+}

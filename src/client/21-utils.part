@@ -1,0 +1,79 @@
+// @fragment utils — text shaping and the small pure helpers the page shares.
+
+/* Mirrors messageOf in ./lib/util.js. It is repeated in the bundle on purpose:
+ * the browser half is one classic script and cannot import a server ESM module.
+ * Keep the two behaviourally identical (null/undefined → 'unknown failure',
+ * string → itself, non-empty message, else String(error)). */
+function messageOf(error) {
+  if (error === null || error === undefined) return 'unknown failure'
+  if (typeof error === 'string') return error
+  if (typeof error.message === 'string' && error.message !== '') return error.message
+  return String(error)
+}
+
+function interpolate(template, params) {
+  if (typeof template !== 'string') return ''
+  if (params === undefined || params === null) return template
+  return template.replace(/\{(\w+)\}/g, (match, name) => (params[name] === undefined ? match : String(params[name])))
+}
+
+function makeReader(t) {
+  if (typeof t === 'function') return t
+  return function fallbackReader(key, params) {
+    const table = dictionaries.en
+    return interpolate(table[key] === undefined ? key : table[key], params)
+  }
+}
+
+function sizeText(bytes) {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return bytes + ' B'
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let value = bytes / 1024
+  let index = 0
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024
+    index += 1
+  }
+  return (value >= 10 ? Math.round(value) : Math.round(value * 10) / 10) + ' ' + units[index]
+}
+
+function timeText(value, t) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return ''
+  const delta = Date.now() - value
+  const minute = 60 * 1000
+  const hour = 60 * minute
+  const day = 24 * hour
+  if (delta < minute) return t('justNow')
+  if (delta < hour) return t('minutesAgo', { n: Math.floor(delta / minute) })
+  if (delta < day) return t('hoursAgo', { n: Math.floor(delta / hour) })
+  if (delta < 30 * day) return t('daysAgo', { n: Math.floor(delta / day) })
+  try {
+    return new Date(value).toLocaleDateString()
+  } catch {
+    return ''
+  }
+}
+
+/** Split an id list into request-sized slices, order preserved. */
+function batchesOf(ids, size) {
+  const slices = []
+  for (let index = 0; index < ids.length; index += size) slices.push(ids.slice(index, index + size))
+  return slices
+}
+
+/** Count what a list-shaped preview field carries, tolerating its absence. */
+function countOf(value) {
+  return Array.isArray(value) ? value.length : 0
+}
+
+/* A Client service this bundle uses when the deployment has it. Read lazily and
+ * defensively: none of these are in the plugin's `inject` list on purpose, because a
+ * Host build without the workspace UI must still render the page. */
+function clientService(ctx, name) {
+  try {
+    return ctx !== null && ctx !== undefined && typeof ctx.get === 'function' ? ctx.get(name) : undefined
+  } catch {
+    return undefined
+  }
+}

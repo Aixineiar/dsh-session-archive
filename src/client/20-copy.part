@@ -1,0 +1,2 @@
+// @fragment copy — the dictionaries; the build injects one literal per language.
+__COPY__

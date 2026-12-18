@@ -1,0 +1,118 @@
+# 发布流程 / Release procedure
+
+> **当前状态（2026-12-18）：0.8.0 已发布。** npm `latest` 为 `0.8.0`；GitHub Release `v0.8.0` 与唯一新标签 `v0.8.0` 指向重写后的单个新根提交。发布前的旧 GitHub `v0.7.0`/`v0.7.1` Releases/assets、tags 与旧 Actions runs 已按用户授权删除，旧 Git 历史已重写为单根（旧提交不再可达）。
+> npm 旧版本 `0.7.1`（坏包）与 `0.0.0-stage`（占位）仍存在且已 deprecated：逐版本 unpublish 被 registry 以 E403（granular token/2FA 策略）拒绝，未绕过策略、未整包 unpublish。详见 [CHANGELOG](../CHANGELOG.md#080)。
+> 0.8.0 实际通过维护者的本地 npm 认证发布（`--provenance=false`），**未带 OIDC provenance/attestations**：`release.yml` 的 OIDC 尝试在签名 provenance 后于 registry `PUT` 收到 404（Trusted Publisher 未生效），未发布；相关配置保留供未来生效后使用。
+> 第 4–6 节保留为后续版本的发布手册与 0.8.0 的核验口径；未来外部发布仍须用户明确授权。
+>
+> **Current status (2026-12-18): 0.8.0 is published.** npm `latest` is `0.8.0`; GitHub Release `v0.8.0` and the sole new tag `v0.8.0` point at the rewritten single root commit. The old GitHub v0.7.0/v0.7.1 Releases/assets, tags and old Actions runs were deleted under user authorization, and the old Git history was rewritten to one root (old commits are no longer reachable).
+> Old npm versions `0.7.1` (broken) and `0.0.0-stage` (placeholder) remain published and deprecated: per-version unpublish was refused with E403 under npm's granular-token/2FA policy, which was not bypassed, and no whole-package unpublish was attempted. Sections 4–6 remain the playbook for future releases and the verification standard for 0.8.0.
+> 0.8.0 was actually published with the maintainer's local npm authentication (`--provenance=false`) and **has no OIDC provenance/attestations**: the `release.yml` OIDC attempt signed provenance but the registry returned 404 on `PUT` (trusted publisher not effective) and published nothing; the configuration remains for future use once effective.
+
+## 1. 发布前必须满足 / Preconditions
+
+1. 用户已明确授权**具体版本**的发布，以及所需的提交/推送/打标签动作；授权范围与时间记录在修复轮治理文档中。
+2. 技术修复已冻结：`npm run verify` 通过（全部测试、`client.js` 可复现、零依赖格式/语法门），`test/remediation-release.test.js` 通过。
+3. `package.json` 的 `version`、`CHANGELOG.md` 最上面的发布标题（`## <version>`）、`v<version>` 标签三处一致。
+4. 发布提交上的标签 `v<version>` 指向该提交的 `HEAD`；`scripts/check-release.mjs --release` 会强制检查（标签不存在或不在 HEAD 就失败）。
+5. npm 发布通道可用：优先 Trusted Publisher/OIDC（见第 4 节，runner 为 GitHub 托管、工作流 `.github/workflows/release.yml`）；若未能使用 OIDC，可由经用户授权、已认证且有 publish 权限的维护者用本地 npm 认证发布，并如实记录是否带 provenance。
+6. 已确认 `.code-review/`、`tmp/`、`.env*`、`*.tgz` 不进包也不提交；发布门会拒绝这些路径。
+
+## 2. 版本与变更记录规则 / Version and changelog rules
+
+- 一次对外发布对应 `package.json` 的 `version` 与 `CHANGELOG.md` 的一个 `## x.y.z` 章节；最上面的发布章节必须等于当前版本。
+- 未发布内容不能写成已发布；发布前章节保持“本地发布准备（待发布）”，发布后再改为“已发布”并填写实际发布日。**0.8.0 已于 2026-12-18 发布。**
+- 补记历史允许：`## 0.7.1` 在 0.8.0 发布期间补写，并如实区分发布当时的 GitHub `v0.7.1`（`e7f3ea7`，已含 scoped id 修复）与 npm 0.7.1（由 `05404e2` 构建的坏包）。旧 GitHub 标签/Release 与旧提交已在 0.8.0 的历史清理中移除；npm 0.7.1 仍存在且已 deprecated。
+- 不重写 npm 已发布 tarball 的内容；问题版本用 `npm deprecate` 指向修复版本，或发布新的补丁版本。Git 历史/标签/Release 的清理只能在用户明确授权下进行（0.8.0 发布时已获授权，删除了旧 tags/Releases 并重写历史）。
+- 0.8.0 已收拢原“未发布”的检索/预览移除（功能变更）以及本轮审计修复；发布日期为 2026-12-18。
+
+## 3. 本地预检（不联网、不写仓库）/ Local preflight
+
+在仓库根目录执行（可重复；默认只写系统临时目录并自动清理）：
+
+```sh
+npm run verify
+#   node --test
+#   node scripts/build-client.mjs --check
+#   node scripts/check-format.mjs
+
+npm run check:release
+#   = node scripts/check-release.mjs
+#   npm pack --json --ignore-scripts 到系统临时目录 → 解包真实 tarball → 校验后删除临时目录
+```
+
+`scripts/check-release.mjs` 检查：
+
+- `package.json` 的发布元数据：scoped name、semver、`repository`/`homepage`/`bugs`、`exports`、`dsh.bundle.patch`、`dsh.client.platform`、`dsh.client.inject`、`dsh.client.external`（当前不应存在；不得声明私有 UI 原语/客户端 store）、`engines`、peers、`publishConfig.access=public` 与 `provenance=true`。
+- `CHANGELOG.md` 最上面的发布标题等于 `package.json` 版本，且该版本只出现一次。
+- 真实 tarball：文件清单与 `files` allowlist 推导出的期望集合**完全一致**；缺文件或夹带 `.code-review/`、`.env*`、`tmp/`、`*.tgz`、`test/`、`node_modules/`、旧截图等都会失败。
+- tarball 内的 `package.json` 关键字段与工作树一致；`README.md`、`CHANGELOG.md`、`LICENSE`、`cordis.patch.yml`、`icon.svg`、两个 locale、`index.js`、`client.js`、`lib/*.js`、`src/client/*`、`scripts/build-client.mjs`、`docs/*.md` 均在包内。`scripts/check-*.mjs` 是仓库开发/发布门工具，不随用户 tarball 分发（`files` 只列 `scripts/build-client.mjs`）。
+- tarball 内 `package/client.js` 与工作树 `client.js` 逐字节一致（防止打包旧生成物）。
+- `client.js` 是构建器生成的脚本；`window.__ModuleLoader__.load({...})` 的 `id` 等于 `package.json` 的 `name`（`@aixineiar/dsh-session-archive`），整段脚本被 `{ ... }` 块包裹（旧 0.7.1 的裸顶层 `const MODULE_SRC` 会失败）。
+
+其他有用的只读/低副作用命令：
+
+```sh
+node scripts/check-release.mjs --json                       # 机器可读摘要
+node scripts/check-release.mjs --tarball <some.tgz>         # 检查已有 tarball（仍按当前包允许清单比对）
+node scripts/check-release.mjs --release                    # 额外要求 v<version> 标签存在且指向 HEAD
+node scripts/check-release.mjs --pack-dir <临时目录>         # 在指定目录保留已校验的 tarball（.gitignore 已忽略 *.tgz 与 /tmp/）
+```
+
+`check-release.mjs` **不会**执行 commit/push/tag/publish；默认模式不会在仓库留下 `.tgz`。`npm pack` 使用 `--ignore-scripts`，不运行发布脚本。
+
+## 4. npm Trusted Publishing（OIDC）配置 / one-time npm setup
+
+参考 npm 官方文档：<https://docs.npmjs.com/trusted-publishers>（2026-12 核对；需要 npm CLI ≥ 11.5.1、Node ≥ 22.14，`.github/workflows/release.yml` 已安装 `npm@^11.5.1`）。
+
+在 npmjs.com → 包 `@aixineiar/dsh-session-archive` → Settings → Trusted publishing 添加 GitHub Actions：
+
+| 字段 | 值 |
+|---|---|
+| Organization or user | `Aixineiar` |
+| Repository | `dsh-session-archive` |
+| Workflow filename | `release.yml`（只填文件名，含 `.yml`） |
+| Environment name | 留空（工作流未使用 GitHub Environment） |
+| Allowed actions | 勾选允许直接 `npm publish`（`npm stage publish` 默认允许；本流程用直接发布） |
+
+- 该配置应临近发布时创建：npm 规定新建的 trusted publisher 要在 2 天内完成首次成功发布，否则失效（需删除重建）。
+- 工作流用 `permissions: id-token: write` + `npm publish <已校验 tarball> --provenance --access public`，由 OIDC 换取短期凭据；**不需要** `NPM_TOKEN` secret，也不要把任何 token 写入仓库。
+- 若未来必须回退到 token 发布：需用户另行授权，并只通过 `${{ secrets.NPM_TOKEN }}` 引用、由维护者配置 secret；不得提交值。
+- npm 可能要求维护者启用 2FA/限制传统 token；按账号安全策略处理。
+- `package.json` 的 `repository.url` 必须与 GitHub 仓库完全一致（`git+https://github.com/Aixineiar/dsh-session-archive.git`）；Trusted Publishing 会校验它。
+
+## 5. 授权后的外部发布步骤 / Steps after explicit authorization
+
+> 以下步骤是发布手册；**0.8.0 已于 2026-12-18 按用户授权执行**（旧 GitHub 清理、历史重写、npm 发布与 GitHub Release）。后续每次发布仍须重新取得用户明确授权，并保存证据（命令输出/链接/截图）。
+
+1. **冻结与检查**：确认 `npm run verify`、`npm run check:release` 均绿；审阅 `git diff` 与 `git status`，确保不含 `.code-review/`、临时文件、凭据；确认 `CHANGELOG.md` 的 0.8.0 已从“待发布”改成实际发布说明（或保持本章节并新增发布日期）。
+2. **提交并合并**：在用户授权范围内 commit 到发布分支（需要推送授权时再 push）。不属于本轮修复动作。
+3. **打标签**：`git tag -a v0.8.0 -m "v0.8.0"`，确保标签指向第 2 步的发布提交（需授权才 push tag）。
+4. **配置 Trusted Publisher**：按第 4 节在 npm 包设置中保存（如尚未配置）。
+5. **手动触发工作流**：GitHub → Actions → `release` → Run workflow，选择发布提交（`main` 的发布提交或 `v0.8.0` 标签均可；工作流用 git 检查 `v0.8.0` 标签是否在 `HEAD`）。
+   - 第一次 `confirm` 填 `dry-run`：只跑 `npm run verify`、版本/CHANGELOG/标签/真实 tarball 门，日志显示 “Preflight passed. Nothing was published.”。
+   - 确认 preflight 绿且授权有效后，再以 `confirm=publish` 触发；该次会运行相同的门，然后 `npm publish release-artifact/<tarball> --provenance --access public`。
+   - 若 Trusted Publisher 未生效，OIDC 发布会在 registry `PUT` 返回 404；不要反复重试，改走经授权的本地 npm 认证发布（需 `--provenance=false` 覆盖清单默认并如实记录未带 provenance）。
+   - 工作流**不会**被 push 或 tag 自动触发；`permissions` 只有 `contents: read` 与 `id-token: write`；不使用任何写入型 secret。
+6. **只读核验发布结果**（不是再次发布）：
+   - `npm view @aixineiar/dsh-session-archive@0.8.0 version dist.integrity dist.attestations dist-tags --json`
+   - 从 registry 下载 0.8.0 tarball 到临时目录并解包，确认 `package/client.js` 的 `id` 为 `@aixineiar/dsh-session-archive` 且有 `{ ... }` 块包裹；本仓库的 `node scripts/check-release.mjs --tarball <该 tgz>` 在源码与发布物一致时可用于交叉核对（注意它按当前工作树 allowlist 比对）。
+   - 在**干净临时 DSH_HOME/profile** 用 DSH 0.3.0-rc.4 安装该 tarball/版本，验证 boot 行 active、设置页与会话菜单可见（TK-1 验收）。绝不能使用用户真实 profile/session 做夹具。仓库内的真实宿主 / SQLite 冒烟测试为 opt-in、默认 skip，需要 `DSH_REAL_HOST_SMOKE=1`、`DSH_REAL_NODE`（Node/Electron 可执行文件）与 `DSH_REAL_CLI`（`@deepseek-ai/dsh/lib/bin.js`，可位于 `app.asar` 内）；真实宿主测试可用 `DSH_REAL_PLUGIN=<已打包 tarball>` 直接测发布物；未设置时 skip **不算**通过。
+   - 验证 `latest` dist-tag 指向 0.8.0。若实际发布通道生成了 provenance/attestations，记录证据；若因 OIDC 未配置而使用本地认证发布且未生成 provenance，必须如实记录“未带 provenance”，不得写成已生成。
+7. **0.8.0 的实际清理与善后结果（2026-12-18）**：
+   - GitHub：删除了旧 Releases `v0.7.0`/`v0.7.1`（含 assets）、旧 tags `v0.7.0`/`v0.7.1` 与 7 条旧 Actions runs；`main` 已 force push 到新的单一根提交，新历史仅含新的 `v0.8.0` 标签/Release。
+   - npm：逐版本 unpublish `0.7.1` 与 `0.0.0-stage` 均被 registry 以 `E403 Granular access tokens that bypass two-factor authentication may not perform this action.` 拒绝。未绕过策略、未整包 unpublish、未对最后版本使用 `--force`；两版本保留并已 `npm deprecate`：`0.7.1` 标记为坏包并提示升级 0.8.0；`0.0.0-stage` 标记为预发布占位、勿安装、请用 0.8.0。npm 版本列表因此为 `0.0.0-stage`（deprecated）、`0.7.1`（deprecated）、`0.8.0`（latest）。
+   - 实际发布：`release.yml` 的 OIDC 尝试在 registry `PUT` 返回 404（Trusted Publisher 未生效）未发布任何版本；0.8.0 由本地 npm 认证以 `--provenance=false` 发布，**无 OIDC provenance/attestations**；`package.json` 与 workflow 的 provenance 配置保留。
+   - GitHub Release `v0.8.0` 已创建（非 draft、latest），附件使用与 npm 发布物同内容的 tarball（并附 sha256）；详情见 CHANGELOG 的“发布与清理记录”。
+   - README/CHANGELOG/本文档已更新为 0.8.0 已发布终态；旧 npm 版本不能删除，只能保留并 deprecated。
+8. **失败处理**：preflight 或 publish 失败时不要盲目重跑。若 tarball 已在 npm 可见但有问题，停止扩散并发布补丁版本或 `npm deprecate`；绝不改写已发布 tag/tarball。
+
+## 6. P0 关闭口径 / Definition of done for T-Plugin-#1
+
+0.8.0 发布后按以下证据核对 T-Plugin-#1；本清单同时用于后续版本：
+
+- npm 上存在修复版（0.8.0 或经确认的后续版本），其 `package/client.js` 的模块 id 等于包名且块包裹正确；
+- 干净临时 profile 的真实 DSH rc.4 安装冒烟显示 boot 行 active、设置页/菜单可见；
+- `latest` 指向修复版；若发布通道生成了 provenance/attestations 则记录证据，否则在发布记录中如实注明未带 provenance；
+- 0.8.0 的实际情况：`latest` 指向 0.8.0；实际为本地 npm 认证发布，**未带 provenance/attestations**（见第 5 节步骤 7）。
+- 0.7.1 已被 `npm deprecate` 或文档明确标记为坏包（0.8.0 发布时已对 0.7.1 与 0.0.0-stage 执行 deprecate；它们仍保留在 npm 版本列表中）。

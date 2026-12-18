@@ -1,0 +1,211 @@
+// @fragment archive-dialogs — the page's dialog builders, outside ArchiveSection.
+/* Every dialog is a pure function of the pending state and explicit action
+ * callbacks. ArchiveSection only keeps the state and the commits; it no longer
+ * carries ~170 lines of JSX for six unrelated dialogs. `ArchiveDialogs` is the
+ * single shell-overlay composition mounted by the page. */
+
+/** The numbers the delete dialog quotes for the currently selected same-source view. */
+function deleteDialogViewOf(pending) {
+  if (pending === null) return null
+  /* Live previews carry both same-source plans in `views`; the top-level items /
+   * totals are switched by the toggle. The `keptRows` arithmetic remains only so
+   * the seeded legacy fixtures (a single plan with `taken` markers) still show
+   * the right totals. */
+  const keptRows = pending.cascade === true || pending.views !== undefined
+    ? []
+    : pending.items.filter((item) => item.taken === 'child')
+  const keptCount = pending.views === undefined
+    ? keptRows.length
+    : (pending.cascade === true ? 0 : (pending.views['true']?.children ?? 0))
+  const cascadeChoices = pending.views === undefined ? pending.children : (pending.views['true']?.children ?? 0)
+  return {
+    keptCount,
+    cascadeChoices,
+    shown: {
+      sessions: pending.totals.sessions - keptRows.length,
+      bytes: pending.totals.bytes - keptRows.reduce((sum, item) => sum + item.bytes, 0),
+      files: pending.totals.files - keptRows.reduce((sum, item) => sum + item.files, 0),
+    },
+  }
+}
+
+/**
+ * The page's delete confirmation and manifest export.
+ * @param t - page reader.
+ * @param pending - the selected preview state (or null).
+ * @param actions - `{ onClose, onExport, onConfirm, onToggleCascade }`.
+ */
+function deleteDialogOf(t, pending, actions) {
+  const view = deleteDialogViewOf(pending)
+  if (pending === null || view === null) return null
+  return dialogOf(t, {
+    onClose: actions.onClose,
+    title: t('menuDelete'),
+    footer: [
+      pageButton('ghost', t('exportManifest'), actions.onExport),
+      pageButton('ghost', t('cancel'), actions.onClose),
+      h(Btn, { variant: 'primary', size: 'sm', className: 'sa-danger', onClick: actions.onConfirm }, t('deleteConfirm')),
+    ],
+    body: [
+      h('p', { className: 'sa-modalText' }, view.shown.bytes > 0
+        ? t('deleteBody', { n: view.shown.sessions, size: sizeText(view.shown.bytes) })
+        : t('deleteNoFiles', { n: view.shown.sessions })),
+      view.shown.files > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteFiles', { n: view.shown.files })) : null,
+      pending.totals.rewind > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteRewind', { n: pending.totals.rewind })) : null,
+      pending.totals.spill > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteSpill', { n: pending.totals.spill })) : null,
+      pending.totals.cacheBackups > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteCacheBackups', { n: pending.totals.cacheBackups })) : null,
+      /* A subagent Session is never reachable from this page — no workspace
+       * registers it — so it always leaves with its parent. Saying the count is
+       * the only way the reader learns that more than their selection disappears. */
+      pending.derived > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteChildren', { n: pending.derived })) : null,
+      /* Archived children are a choice: the toggle below is what keeps them. */
+      view.keptCount > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteChildrenKept', { n: view.keptCount })) : null,
+      pending.totals.unknown > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteUnknown', { n: pending.totals.unknown })) : null,
+      /* A schedule task is user data with delivery history; the dialog says which
+       * ones go and which stay, so nothing is dropped off-screen. */
+      pending.totals.schedule > 0
+        ? h('p', { className: 'sa-modalHint' }, t('deleteSchedule', {
+          n: pending.totals.scheduleDrop,
+          m: pending.totals.schedule - pending.totals.scheduleDrop,
+        }))
+        : null,
+      pending.skipped > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteSkipped', { n: pending.skipped })) : null,
+      pending.resident > 0 ? h('p', { className: 'sa-modalHint' }, t('deleteForced')) : null,
+      view.cascadeChoices > 0 ? h('div', { className: 'sa-cascade' }, h(Chk, {
+        checked: pending.cascade === true,
+        label: t('cascadeLabel'),
+        title: t('cascadeLabel'),
+        onChange: (checked) => { actions.onToggleCascade(checked) },
+      })) : null,
+    ],
+  })
+}
+
+/** The one-time explanation of an inherited pending-deletion queue. */
+function noticeDialogOf(t, pendingInfo, onClose) {
+  if (pendingInfo === null || pendingInfo === undefined) return null
+  return dialogOf(t, {
+    onClose,
+    title: t('pendingTitle', { n: pendingInfo.count }),
+    closeLabel: t('confirm'),
+    footer: [h(Btn, { variant: 'primary', size: 'sm', onClick: onClose }, t('confirm'))],
+    body: [h('p', { className: 'sa-modalText' }, t('pendingWhy'))],
+  })
+}
+
+/** Leftover-cache purge confirmation. */
+function residueDialogOf(t, residuePending, actions) {
+  if (residuePending === null || residuePending === undefined) return null
+  return dialogOf(t, {
+    onClose: actions.onClose,
+    title: t('residueTitle'),
+    footer: [
+      pageButton('ghost', t('cancel'), actions.onClose),
+      h(Btn, { variant: 'primary', size: 'sm', className: 'sa-danger', onClick: actions.onConfirm }, t('residuePurge')),
+    ],
+    body: [h('p', { className: 'sa-modalText' }, t('residueBody', { n: residuePending.count }))],
+  })
+}
+
+/** Verified-orphan cleanup confirmation. */
+function orphanDialogOf(t, orphanPending, actions) {
+  if (orphanPending === null || orphanPending === undefined) return null
+  return dialogOf(t, {
+    onClose: actions.onClose,
+    title: t('orphanTitle'),
+    footer: [
+      pageButton('ghost', t('cancel'), actions.onClose),
+      h(Btn, { variant: 'primary', size: 'sm', className: 'sa-danger', onClick: actions.onConfirm }, t('orphanClean')),
+    ],
+    body: [h('p', { className: 'sa-modalText' }, t('orphanBody', { n: orphanPending.count }))],
+  })
+}
+
+/** Missing-cache rebuild confirmation. */
+function cacheDialogOf(t, cachePending, actions) {
+  if (cachePending === null || cachePending === undefined) return null
+  return dialogOf(t, {
+    onClose: actions.onClose,
+    title: t('cacheTitle'),
+    footer: [
+      pageButton('ghost', t('cancel'), actions.onClose),
+      h(Btn, { variant: 'primary', size: 'sm', onClick: actions.onConfirm }, t('cacheRebuild')),
+    ],
+    body: [h('p', { className: 'sa-modalText' }, t('cacheBody', { n: cachePending.count }))],
+  })
+}
+
+/** Idle organizer: days field, preview and commit. */
+function idleDialogOf(t, idlePending, actions) {
+  if (idlePending === null || idlePending === undefined) return null
+  return dialogOf(t, {
+    onClose: actions.onClose,
+    title: t('idleTitle'),
+    footer: [
+      pageButton('ghost', t('cancel'), actions.onClose),
+      pageButton('outline', t('idlePreview'), actions.onPreview),
+      h(Btn, { variant: 'primary', size: 'sm', onClick: actions.onConfirm }, t('idleCommit')),
+    ],
+    body: [
+      h('p', { className: 'sa-modalText' }, t('idleBody', { n: idlePending.days })),
+      h('label', { className: 'sa-idleDays' }, t('idleDaysLabel'),
+        h(Field, {
+          /* Layout only: the page's own input wrapper owns the border, radius and
+           * focus chrome; painting them on the inner input too drew a double box. */
+          className: 'sa-idleField',
+          type: 'number',
+          min: 1,
+          max: 36500,
+          value: idlePending.days,
+          'aria-label': t('idleDaysLabel'),
+          onChange: (event) => { actions.onDays(event.target.value) },
+        })),
+      idlePending.phase === 'loading' ? h('p', { className: 'sa-modalHint' }, t('loading')) : null,
+      idlePending.count !== null && idlePending.count !== undefined
+        ? h('p', { className: 'sa-modalHint' }, t('idlePreview') + ': ' + idlePending.count)
+        : null,
+      idlePending.error === null || idlePending.error === undefined
+        ? null
+        : h('p', { className: 'sa-modalHint', role: 'alert' }, failureText(t, idlePending.error)),
+    ],
+  })
+}
+
+/**
+ * All shell overlays this page can raise, in the fixed order the seeded page
+ * tests expect. Props: `{ t, pending, pendingInfo, residuePending, orphanPending,
+ * cachePending, idlePending, actions }`.
+ */
+function ArchiveDialogs(props) {
+  const { t, actions } = props
+  const dialogs = [
+    deleteDialogOf(t, props.pending, actions.delete),
+    noticeDialogOf(t, props.pendingInfo, actions.closeNotice),
+    residueDialogOf(t, props.residuePending, actions.residue),
+    orphanDialogOf(t, props.orphanPending, actions.orphan),
+    cacheDialogOf(t, props.cachePending, actions.cache),
+    idleDialogOf(t, props.idlePending, actions.idle),
+  ].filter((entry) => entry !== null && entry !== undefined)
+  return h(Fragment, null, ...dialogs)
+}
+
+/**
+ * The maintenance rows under the list: they appear and disappear with the queue
+ * and never move into the toolbar. Props: `{ t, counts, actions }` where counts
+ * carries `{ pending, accounting, residue, orphan, cacheMissing, active, retention }`.
+ */
+function maintenanceRowsOf(t, counts, actions) {
+  const statusRow = (key, text, control) => h('div', { key, className: 'sa-statusRow' }, h('p', { className: 'sa-status' }, text), control)
+  const maintenance = []
+  if (counts.pending > 0) maintenance.push(statusRow('pending', t('pendingLine', { n: counts.pending }), pageButton('ghost', t('retryPending'), actions.onRetry)))
+  if (counts.accounting > 0) maintenance.push(statusRow('accounting', t('accountingLine', { n: counts.accounting }), null))
+  if (counts.residue > 0) maintenance.push(statusRow('residue', t('residue', { n: counts.residue }), pageButton('ghost', t('residuePurge'), actions.onResidue)))
+  if (counts.orphan > 0) maintenance.push(statusRow('orphan', t('orphanLine', { n: counts.orphan }), pageButton('ghost', t('orphanClean'), actions.onOrphan)))
+  if (counts.cacheMissing > 0) maintenance.push(statusRow('cache', t('cacheLine', { n: counts.cacheMissing }), pageButton('ghost', t('cacheRebuild'), actions.onCache)))
+  if (counts.active > 0) maintenance.push(statusRow('idle', t('idleTitle'), pageButton('ghost', t('idleAction'), actions.onIdle)))
+  if (counts.retention !== null && counts.retention.shown === true) {
+    maintenance.push(statusRow('retention', t('retentionHint', { n: counts.retention.count, d: counts.retention.days }),
+      pageButton('ghost', t('retentionAction'), () => { actions.onRetentionDelete() }, { disabled: counts.retention.ids.length === 0 })))
+  }
+  return maintenance
+}
