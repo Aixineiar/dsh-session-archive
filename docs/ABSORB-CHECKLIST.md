@@ -10,7 +10,7 @@
 
 ## 实施状态（0.4.0 / 0.5.0 / 0.6.0 / 未发布）
 
-> **历史文档提示（0.8.0 发布时补注）**：本清单是 0.4.0–0.6.0 吸收过程的记录，其中的“未发布”指当时的未发布工作树，最终随 0.8.0 一并发布（**0.8.0 已于 2026-12-18 发布**）。条目里提到的宿主注入原语（`@deepseek-ai/dsh-client-ui-primitives`、`dsh-client-store`）、检索/只读预览、日期范围与日历字段只是当时实现，很多已被移除或替换；**现行能力、配置限制与删除语义以 [README](../README.md) 与 [CHANGELOG](../CHANGELOG.md) 为准**。
+> **历史文档提示（0.8.0/0.8.1 发布时补注）**：本清单是 0.4.0–0.6.0 吸收过程的记录，其中的“未发布”指当时的未发布工作树，最终随 0.8.0 一并发布（**0.8.0 已于 2026-12-18 发布；0.8.1 为同日的文档准确性修正补丁、当前 latest，无功能变更**）。条目里提到的宿主注入原语（`@deepseek-ai/dsh-client-ui-primitives`、`dsh-client-store`）、检索/只读预览、日期范围与日历字段只是当时实现，很多已被移除或替换；**现行能力、配置限制与删除语义以 [README](../README.md) 与 [CHANGELOG](../CHANGELOG.md) 为准**。
 
 | 项 | 状态 | 回归用例 | 落地说明 |
 |---|---|---|---|
@@ -20,7 +20,7 @@
 | A4 共享串行队列 | ✅ 已落地（粒度修正） | `test/tk-31-operation-queue.test.js` | **只包工件删除阶段**，非整批入口：宿主公开方法 unarchive/unpin 自身入队，整批包裹会自等待死锁。本地级联已预先展平，工件阶段 per-id 入队即正确粒度 |
 | A5 部署面放宽 | ✅ 已落地 | `test/tk-32-remote-peer.test.js` | Config `allowRemotePeers`（手写 Standard Schema，零依赖）；仅宿主声明非回环 authority 时放宽对端检查，token/Origin/Host 不变 |
 | A6 版本硬门控 | ✅ 已落地 | `test/tk-33-version-gate.test.js` | `engines.dsh` 由 `dsh-app-boot/plugin-compatibility` 安装期强制；peer 保留（engines 存在时 peer 不参与判定，故不去 optional）。**0.8.0 更新**：`engines.dsh` 与三个 `@deepseek-ai/dsh*` peer 下界收窄到实测 `>=0.3.0-rc.4 <0.4.0-0`；cordis peer 保持 `~4.2.0-alpha.4`（满足 rc.4 宿主随包的 4.2.1）；无 rc.1–rc.5 逐版本矩阵 |
-| A7 发布纪律 | ✅ 已落地 | 全部 TK 用例 | 双语 `CHANGELOG.md`、`verify` 脚本、`.github/workflows/ci.yml`。**0.8.0 更新**：新增零依赖 `scripts/check-format.mjs` / `scripts/check-release.mjs`、CI 的 Node 22/24/26 矩阵与真实 tarball 门、手动 `release.yml`（Trusted Publishing 配置，默认 dry-run；0.8.0 实际因 Trusted Publisher 未生效改用本地认证发布、无 provenance）；完整 ESLint/tsc 未安装（残余工具缺口） |
+| A7 发布纪律 | ✅ 已落地 | 全部 TK 用例 | 双语 `CHANGELOG.md`、`verify` 脚本、`.github/workflows/ci.yml`。**0.8.0 更新**：新增零依赖 `scripts/check-format.mjs` / `scripts/check-release.mjs`、CI 的 Node 22/24/26 矩阵与真实 tarball 门、手动 `release.yml`（Trusted Publishing 配置，默认 dry-run；0.8.0 实际因 Trusted Publisher 未生效改用本地认证发布、无 provenance）；0.8.1 同为本地认证发布、无 provenance，仅修正文档。完整 ESLint/tsc 未安装（残余工具缺口） |
 | A8 缓存重建 | ✅ 已落地（0.5.0；0.7.0 随 0.3.0 重写） | `test/tk-34-cache-rebuild.test.js` | `lib/cache-rebuild.js` + service `diagnoseCaches/rebuildCaches`；0.3.0 删除了 `coldSnapshot`/`cachedSnapshot`，改为 `ctx.sessionData` 读开折叠 + 按域记录结构写入 `session_projcache` 表，再用 `checkpointRowsForHeader` 回读确认（写失败/回读不匹配=未确认）；缺源按持久层实例 WeakMap 抑制；身份服务端前后复核 |
 | A9 收藏/闲置/撤回 | ✅ 闲置已落地（0.5.0）；**收藏/撤回按用户决定整体摘除（未发布）** | `test/tk-36-idle.test.js` | 闲置谓词+保护集+写入时复核保留；`lib/favorites.js`、`setFavorite`/`favorites` 路由、行内星标、撤回维护行、词典与 tk-35 用例一并移除；闲置不再受收藏存储 gating |
 | A10 检索/预览 | ⛔ **已移除（0.5.0 曾落地；未发布清理中移除）** | — | 按用户要求整条移除设置页检索工具栏（关键词、更新日期范围、检索按钮）、检索结果与只读预览，以及仅为它们服务的路由、归档服务数据路径、专用样式、8 语词典与回归用例；不再提供检索/预览能力 |

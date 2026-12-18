@@ -3,7 +3,7 @@
 本文件是 0.3.0 的施工基准，也是落地后的行为契约：任何模块的改动都必须与本文列出的接口、字段、短码一致。
 来源：0.3.0 施工任务单（TK-1 … TK-31），逐条落地情况见 §8。
 
-> **历史文档提示（0.8.0 发布时补注）**：本文件冻结为 **0.3.0** 的施工/落地记录，不是 0.8.0 的现行契约。0.4.0–0.8.0 的后续改动（宿主版本区间、删除状态机/错误短码、投影缓存重建、检索/预览移除、UI 控件自供、移除 `childrenOf`/`projectionRecordKeys` 导出等）以 [README](../README.md)、[CHANGELOG](../CHANGELOG.md)、源码与测试为准。下文“宿主事实”中的 `primitives`、`client-store` 等仅代表 0.3.0 当时核实的宿主模块，**0.8.0 的客户端已不再 require 它们**；旧错误短码/接口字段同样可能已演进，勿据本文件推断现行兼容性。
+> **历史文档提示（0.8.0/0.8.1 发布时补注）**：本文件冻结为 **0.3.0** 的施工/落地记录，不是 0.8.1 的现行契约。0.4.0–0.8.1 的后续改动（宿主版本区间、删除状态机/错误短码、投影缓存重建、检索/预览移除、UI 控件自供、移除 `childrenOf`/`projectionRecordKeys` 导出等）以 [README](../README.md)、[CHANGELOG](../CHANGELOG.md)、源码与测试为准。下文“宿主事实”中的 `primitives`、`client-store` 等仅代表 0.3.0 当时核实的宿主模块，**0.8.0 起的客户端已不再 require 它们**；旧错误短码/接口字段同样可能已演进，勿据本文件推断现行兼容性。
 >
 > **0.8.0 结构更新**：`lib/archive-service.js` 现在只是薄门面（导出 `createService`、`MAX_IDS`、`reasonOf`，返回面仍是原 18 个方法）。实现按纯搬移拆在同一目录：`archive-core.js`（共享状态、logger、queue、ID/活动门禁、标题缓存）、`archive-listing.js`（buildEnv、列表、residue、孤儿）、`archive-maintenance.js`（缓存重建、闲置、openDir、批量归档/取消归档）、`archive-delete.js`（准入、plan/preview、删除、记账、schedule、级联、footprint）、`archive-compensation.js`（compensate 单飞）。全部命中 `lib/*.js` 打包规则。
 

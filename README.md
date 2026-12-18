@@ -4,7 +4,7 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 > 归档只是把会话从侧栏收起，日志仍在磁盘；删除会移除日志及其派生数据，且不可撤销。
 
-> **0.8.0 已发布（2026-12-18）**。请安装 `@aixineiar/dsh-session-archive@0.8.0`（npm `latest`）；`0.7.1` 是坏包（客户端模块 id 与包名不一致，设置页不挂载）并已 deprecated，`0.0.0-stage` 是早期占位版本、也已 deprecated。旧 GitHub `v0.7.0`/`v0.7.1` 标签、Release 与旧历史已清理（新历史从单个根提交开始）。npm 旧版本因当前 granular token/2FA 策略无法 unpublish，仍会出现在版本列表中，请勿安装；详见 [CHANGELOG](CHANGELOG.md) 与 [发布流程](docs/RELEASING.md)。
+> **0.8.1 已发布（2026-12-18，npm `latest`）**：请安装 `@aixineiar/dsh-session-archive@0.8.1`（或 `@latest`）。0.8.1 是文档准确性修正补丁（无功能变更），0.8.0 仍可用但建议升级；`0.7.1` 是坏包（客户端模块 id 与包名不一致，设置页不挂载）并已 deprecated，`0.0.0-stage` 是早期占位版本、也已 deprecated。旧 GitHub `v0.7.0`/`v0.7.1` 标签与 Release 已删除，Git 引用/历史已重建（本地旧对象已清除）；**但 GitHub 服务端仍可能保留未引用的旧 commit 对象并可按完整 SHA 访问，普通 Git/API 无法物理清除，需 GitHub Support/平台保留策略**。npm 旧版本因当前 granular token/2FA 策略无法 unpublish，仍会出现在版本列表中，请勿安装；详见 [CHANGELOG](CHANGELOG.md) 与 [发布流程](docs/RELEASING.md)。
 
 ## 功能亮点
 
@@ -28,12 +28,12 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 本仓库是一个 DSH 组合包（bundle），`package.json` 已声明 `dsh.bundle` 并随包提供 `cordis.patch.yml`；发布包已包含生成的 `client.js`，无需额外构建。
 
-> **安装状态**：npm `latest` 为 `0.8.0`（2026-12-18 发布）。`0.7.1` 与 `0.0.0-stage` 已 deprecated 但仍留在 npm 版本列表（npm 当前凭据受 granular token/2FA 策略限制，无法 unpublish）；不要安装它们。
+> **安装状态**：npm `latest` 为 `0.8.1`（2026-12-18 发布）；`0.8.0` 为上一发布、仍可用，建议升级。`0.7.1` 与 `0.0.0-stage` 已 deprecated 但仍留在 npm 版本列表（npm 当前凭据受 granular token/2FA 策略限制，无法 unpublish）；不要安装它们。
 
-**从 npm 安装（推荐）**：在 DSH 侧栏的 **插件（Plugins）** 页点 **添加插件（Add plugin）**，输入 `@aixineiar/dsh-session-archive@0.8.0`（或 `@latest`，当前指向 0.8.0），确认后安装。不要安装 `0.7.1` 或 `0.0.0-stage`（两者已 deprecated）。或使用 DSH CLI（同样带版本）：
+**从 npm 安装（推荐）**：在 DSH 侧栏的 **插件（Plugins）** 页点 **添加插件（Add plugin）**，输入 `@aixineiar/dsh-session-archive@0.8.1`（或 `@latest`，当前指向 0.8.1），确认后安装。0.8.0 仍可用但建议升级；不要安装 `0.7.1` 或 `0.0.0-stage`（两者已 deprecated）。或使用 DSH CLI（同样带版本）：
 
 ```sh
-dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.0
+dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.1
 ```
 
 安装成功后插件会加入当前 profile 的 `dsh.profile.bundles`。重新加载或重启 DSH，进入 **设置 → 会话归档** 即可看到页面。
@@ -88,7 +88,7 @@ dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.0
 - 测试包含 realtime 订阅上限/背压/回读预算、cache-rebuild 失败分支、标题与列表调用计数及 300 会话规模、批量归档与精确 detach 的调用计数回归；以实际 `node --test` 输出为准，不把旧计数当现行基线。
 - 浏览器端覆盖率：`node --test test/remediation-client-coverage.test.js` 用 Node 内置 `NODE_V8_COVERAGE` 分别报告 Node 主机侧与 vm 内执行的 `client.js`（本机自测 85.4% 行 1777/2080、251/298 函数；数值随测试变化，不代表全仓覆盖率）；设置 `DSH_CLIENT_COVERAGE_OUT=tmp/client-coverage.md` 可另存报告。测试另含 800 会话客户端预算（首批 50 行、加载更多 100 行、详情只发 1 次 footprint/0 次 list）。
 - 结构现状：服务层 `createService` 已拆为薄门面加 `lib/archive-core.js` / `archive-listing.js` / `archive-maintenance.js` / `archive-delete.js` / `archive-compensation.js` 五个模块；客户端 `ArchiveSection` 已抽出 hooks、对话框子组件与纯 helpers（约 587 行），剩余 action controllers 是已知残余债（本轮接受不强拆）。
-- 发布步骤、Trusted Publishing 配置与旧版本弃用/清理记录见 [docs/RELEASING.md](docs/RELEASING.md)。**0.8.0 已发布（2026-12-18，npm latest）**；npm 上保留的 `0.7.1` / `0.0.0-stage` 已 deprecated（无法由当前凭据 unpublish），请使用 0.8.0。
+- 发布步骤、Trusted Publishing 配置与旧版本弃用/清理记录见 [docs/RELEASING.md](docs/RELEASING.md)。**0.8.1 已发布（2026-12-18，npm latest）；0.8.0 为上一发布，仍可用但建议升级**；npm 上保留的 `0.7.1` / `0.0.0-stage` 已 deprecated（无法由当前凭据 unpublish），请使用 0.8.1。
 
 ## 许可
 

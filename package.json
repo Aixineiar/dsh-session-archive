@@ -1,6 +1,6 @@
 {
   "name": "@aixineiar/dsh-session-archive",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Manage archived Sessions from the settings page: archive everything, unarchive in bulk, or delete archived Sessions together with the footprint they own.",
   "repository": {
     "type": "git",
