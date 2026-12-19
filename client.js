@@ -32,11 +32,20 @@ window.__ModuleLoader__.load({
 
 // @fragment base — host modules, element factory, namespace and route address.
 
-/* React is the only module this bundle asks the Host for. Every control and
- * glyph is supplied by the page itself, so a Host composition without the
- * private UI-primitives package (or the optional client store) still renders
- * the whole settings page instead of depending on non-baseline modules. */
+/* The Host's native UI components are the page's primary controls. Their
+ * module is optional at load time only so a Host composition that does not
+ * ship it keeps a complete, accessible set of local fallback controls instead
+ * of failing to render. `dsh.client.external` declares this runtime request. */
+function optional(name) {
+  try {
+    return require(name) || {}
+  } catch {
+    return {}
+  }
+}
+
 const React = require('react')
+const primitives = optional('@deepseek-ai/dsh-client-ui-primitives')
 const h = React.createElement
 const Fragment = React.Fragment
 
@@ -365,13 +374,13 @@ function failureText(t, error) {
   })
 }
 
-// @fragment fallback — the controls and glyphs the page ships itself.
-/* The settings page used to require the Host's private UI-primitives package for
- * its buttons, dialogs, inputs and icons. That package is not part of the public
- * client module baseline, so the dependency broke custom Host compositions and
- * could drift silently between Host releases. Every control below is now owned
- * by this page: same DOM contract (tablist/tabs, dialog, checkbox returning the
- * boolean, native input) and the same theme tokens, with no private require. */
+// @fragment fallback — DSH native controls first; local fallbacks when absent.
+/* The settings page uses the Host's native UI components (buttons, modal,
+ * toast, inputs, tabs, tooltip, menu row and icons) whenever its module is
+ * available. The local controls below implement the same DOM contract
+ * (tablist/tabs, dialog, checkbox returning the boolean, native input) and
+ * theme tokens, so a Host composition without that module still renders every
+ * control and keeps keyboard and assistive-technology behaviour. */
 
 function fallbackButton(props) {
   const className = ['sa-fbBtn',
@@ -587,17 +596,25 @@ function fallbackMenuRow(props) {
   h('span', null, props.children))
 }
 
-const Btn = fallbackButton
-const Seg = fallbackSegmented
-const Dlg = fallbackModal
-const Pop = fallbackToast
-const Chk = fallbackCheckbox
-const MenuRow = fallbackMenuRow
-const Tip = fallbackTooltip
-const Field = fallbackInput
+/* Pick the Host's native component by export name; only a missing export falls
+ * back to the local implementation with the matching contract. */
+function pick(name, fallback) {
+  const candidate = primitives[name]
+  return candidate === undefined || candidate === null ? fallback : candidate
+}
 
-/* Self-supplied line glyphs (24×24, currentColor). They carry no text and are
- * hidden from assistive technology; the surrounding control owns the label. */
+const Btn = pick('Button', fallbackButton)
+const Seg = pick('SegmentedControl', fallbackSegmented)
+const Dlg = pick('Modal', fallbackModal)
+const Pop = pick('Toast', fallbackToast)
+const Chk = pick('Checkbox', fallbackCheckbox)
+const MenuRow = pick('MenuItemButton', fallbackMenuRow)
+const Tip = pick('Tooltip', fallbackTooltip)
+const Field = pick('Input', fallbackInput)
+
+/* Local fallback line glyphs (24×24, currentColor), used only when the Host
+ * does not export the native icon. They carry no text and are hidden from
+ * assistive technology; the surrounding control owns the label. */
 function pageIcon(name, props, paths) {
   const size = typeof props?.size === 'number' ? props.size : 16
   return h('svg', {
@@ -615,25 +632,30 @@ function pageIcon(name, props, paths) {
   }, paths.map((d) => h('path', { key: d, d })))
 }
 
-function IconArchiveOutlineMedium(props) {
+function fallbackIconArchive(props) {
   return pageIcon('archive', props, ['M4 4h16v4H4z', 'M5 8v11h14V8', 'M9.5 12h5'])
 }
 
-function IconTrashOutlineRegular(props) {
+function fallbackIconTrash(props) {
   return pageIcon('trash', props, ['M4 7h16', 'M9 7V4h6v3', 'M6.5 7l1 13h9l1-13', 'M10 11v6', 'M14 11v6'])
 }
 
-function IconFolderCloseRegular(props) {
+function fallbackIconFolder(props) {
   return pageIcon('folder', props, ['M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z'])
 }
 
-/* The settings shell renders this slot with `{ size, active }`; the archive glyph
- * is ours, so a Host without any icon package still gets the complete nav row. */
-const IconArchive = IconArchiveOutlineMedium
-
-/* The row action's leading glyph and the workspace folder glyph. */
-const IconTrash = IconTrashOutlineRegular
-const IconFolder = IconFolderCloseRegular
+/* The settings shell renders this slot with `{ size, active }`; the archive,
+ * trash and workspace folder glyphs use the Host's native icons, falling back
+ * per glyph when an export is missing. */
+const IconArchive = typeof primitives.IconArchiveOutlineMedium === 'function'
+  ? primitives.IconArchiveOutlineMedium
+  : fallbackIconArchive
+const IconTrash = typeof primitives.IconTrashOutlineRegular === 'function'
+  ? primitives.IconTrashOutlineRegular
+  : fallbackIconTrash
+const IconFolder = typeof primitives.IconFolderCloseRegular === 'function'
+  ? primitives.IconFolderCloseRegular
+  : fallbackIconFolder
 
 /* The context menu draws glyphs through the `contextMenu.icon` keyed slot, so the
  * open-dir row names its own key instead of importing a shipped `open-in-app.*` one. */
@@ -657,10 +679,9 @@ function IconSlot(props) {
  * confirmation request. Both are snapshot stores, so a message or a pending request
  * re-renders only the surface that reads it, never the list underneath.
  *
- * The store is local on purpose. The optional Host client-store package is not
- * part of the public client baseline, and the local snapshot store is complete:
- * the page must keep rendering on a Host composition that ships neither it nor
- * the private UI primitives. */
+ * The store is local on purpose. The page still keeps rendering on a Host
+ * composition without the optional client-store package; its controls use the
+ * Host's native UI components when present and their local fallbacks otherwise. */
 function createStore(initial) {
   let snapshot = initial
   const listeners = new Set()
@@ -1109,7 +1130,7 @@ const DELETE_LISTS = ['deleted', 'deferred', 'failed', 'partial']
  * the row names its own icon key instead of importing the shipped `workspace.*` one. */
 const DELETE_ICON_KEY = 'session-archive.delete'
 
-/** The glyph behind {@link DELETE_ICON_KEY}; a Host without it renders the label alone. */
+/** The glyph behind {@link DELETE_ICON_KEY}; native when exported, fallback otherwise. */
 function DeleteIconSlot(props) {
   return IconTrash === null ? null : h(IconTrash, { size: typeof props.size === 'number' ? props.size : 14 })
 }
@@ -2709,7 +2730,8 @@ function apply(ctx) {
     name: 'contextMenu.icon',
     key: DELETE_ICON_KEY,
   }, DeleteIconSlot))
-  /* The workspace folder glyph: this page's own inline SVG, no Host icon package. */
+  /* The workspace folder glyph: the Host native icon when shipped, with the
+   * page's own fallback glyph when the module is absent. */
   ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
     name: 'contextMenu.icon',
     key: OPEN_DIR_ICON_KEY,
@@ -2717,7 +2739,8 @@ function apply(ctx) {
   /* Copying the Session id is the shell's native menu action; this plugin offers
    * only what the shell does not: the workspace folder and the delete. The footer
    * (afterContent) block sorts by order and the built-in archive row sits at 600,
-   * so the folder registers at 500 to read ABOVE 归档会话, the delete at 700 below. */
+   * so the folder registers at 500 to read ABOVE the native archive row, and the
+   * delete at 700 below. */
   ctx.effect(() => ctx.contextMenus.register({
     id: 'session.archive-open-dir',
     target: 'session',

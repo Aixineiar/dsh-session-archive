@@ -10,7 +10,7 @@
 
 ## 实施状态（0.4.0 / 0.5.0 / 0.6.0 / 未发布）
 
-> **历史文档提示（0.8.0/0.8.1 发布时补注）**：本清单是 0.4.0–0.6.0 吸收过程的记录，其中的“未发布”指当时的未发布工作树，最终随 0.8.0 一并发布（**0.8.0 已于 2026-12-18 发布；0.8.1 为同日的文档准确性修正补丁、当前 latest，无功能变更**）。条目里提到的宿主注入原语（`@deepseek-ai/dsh-client-ui-primitives`、`dsh-client-store`）、检索/只读预览、日期范围与日历字段只是当时实现，很多已被移除或替换；**现行能力、配置限制与删除语义以 [README](../README.md) 与 [CHANGELOG](../CHANGELOG.md) 为准**。
+> **历史文档提示（0.8.0/0.8.1 发布时补注；0.8.2 发布时更新）**：本清单是 0.4.0–0.6.0 吸收过程的记录，其中的“未发布”指当时的未发布工作树，最终随 0.8.0 一并发布（**0.8.0 已于 2026-12-18 发布；0.8.1 为同日的文档准确性修正补丁；0.8.2 已于 2026-12-20 发布，当前 npm/GitHub latest 为 0.8.2**）。条目里提到的宿主注入原语（`@deepseek-ai/dsh-client-ui-primitives`、`dsh-client-store`）、检索/只读预览、日期范围与日历字段只是当时实现，很多已被移除或替换；0.8.0/0.8.1 曾改为控件全部自供，**0.8.2 起按用户要求恢复宿主原生 UI 组件优先（`@deepseek-ai/dsh-client-ui-primitives`，在 `dsh.client.external` 声明），模块或导出缺失时回退自供；仍不直接 require `dsh-client-store`**。现行能力、配置限制与删除语义以 [README](../README.md) 与 [CHANGELOG](../CHANGELOG.md) 为准。
 
 | 项 | 状态 | 回归用例 | 落地说明 |
 |---|---|---|---|
@@ -26,7 +26,7 @@
 | A10 检索/预览 | ⛔ **已移除（0.5.0 曾落地；未发布清理中移除）** | — | 按用户要求整条移除设置页检索工具栏（关键词、更新日期范围、检索按钮）、检索结果与只读预览，以及仅为它们服务的路由、归档服务数据路径、专用样式、8 语词典与回归用例；不再提供检索/预览能力 |
 | A11 跨工作区移动 | ⛔ 不吸收 | — | 用户决定（2026-11-27）：不需要。驻留释放依赖已由 A12 单独落地 |
 | A12 AgentHandle 真释放 | ✅ 已落地（0.5.0，实验默认关） | `test/tk-38-lifecycle.test.js` | `lib/lifecycle.js` 捕获 create/resume 返回句柄；`captureAgentHandles` 默认 false；已捕获空闲驻留删前 dispose，无 force 条目；未捕获零变化；卸载还原；`HOST-DELETE-SEAM.md §6` 已修订 |
-| A13 UX 补强 | ✅ 已落地（0.5.0，0.6.0 修订；0.8.0 移除私有原语依赖） | `test/tk-39-ux-host.test.js` + client.test.js | DialogGuard 捕获阶段 Escape+Tab 全陷阱；`openDir` 解析**工作区目录**（注册表路径优先/头部 cwd 兜底/须现存）+官方 open-in-app 启动+宿主工作区图标；工作区菜单按注册表 id；批量反馈区分 deferred。0.6.0 曾把复制 ID 交还宿主原生菜单、把悬停提示/日期/天数改用宿主注入原语 `Tooltip`/`Input`；**0.8.0 起设置页控件与图标全部自供，不再 require 宿主私有 UI 原语或客户端 store，日期筛选字段随检索/预览一并移除** |
+| A13 UX 补强 | ✅ 已落地（0.5.0，0.6.0 修订；0.8.0/0.8.1 自供，0.8.2 恢复原生优先） | `test/tk-39-ux-host.test.js` + client.test.js | DialogGuard 捕获阶段 Escape+Tab 全陷阱；`openDir` 解析**工作区目录**（注册表路径优先/头部 cwd 兜底/须现存）+官方 open-in-app 启动+宿主工作区图标；工作区菜单按注册表 id；批量反馈区分 deferred。0.6.0 曾把复制 ID 交还宿主原生菜单、把悬停提示/日期/天数改用宿主注入原语 `Tooltip`/`Input`；0.8.0/0.8.1 曾全部自供；**0.8.2 起恢复原生 UI 组件优先并在 `dsh.client.external` 声明 `@deepseek-ai/dsh-client-ui-primitives`，缺失时回退自供，仍不直接 require `dsh-client-store`；日期筛选字段已随检索/预览移除** |
 
 保留项 R1–R11 全部保持绿（历史：未发布清理移除检索/预览后共 206 用例通过；0.8.0 修复轮后的用例数以实际 `node --test` 与 CHANGELOG 为准）。A12 已落地，`HOST-DELETE-SEAM.md §6` 结论已按「安装后会话可捕获」修订；一等 `release(id)` 接缝仍为长期建议。
 
@@ -167,14 +167,14 @@
 
 ### A13. UX 细节补强
 
-- **0.8.0 现状（先读）**：下方 0.6.0 与“未发布修订”是历史记录。设置页现已不依赖 `@deepseek-ai/dsh-client-ui-primitives` / `dsh-client-store`，控件与图标由插件自供；检索/只读预览与日期范围字段已整体移除（现无日期筛选控件），仅「整理闲置」保留闲置天数输入。历史行里的原语 `Tooltip`/`Input` 与日期字段不代表现行实现。
+- **现状（先读）**：下方 0.6.0 与“未发布修订”是历史记录。0.8.0/0.8.1 曾把控件与图标全部改为插件自供；**0.8.2 起按用户要求恢复宿主原生 UI 原语优先**：设置页从 `@deepseek-ai/dsh-client-ui-primitives` 取 `Button`、`SegmentedControl`、`Modal`、`Toast`、`Checkbox`、`Input`、`Tooltip`、`MenuItemButton` 与图标，并在 `dsh.client.external` 声明；宿主未提供模块或某个导出缺失时，对应控件/图标回退到插件自供实现。仍不直接 require `dsh-client-store`。检索/只读预览与日期范围字段早已整体移除（现无日期筛选控件），仅「整理闲置」保留闲置天数输入。历史行里的原语/日期字段不代表全部现行实现。
 - **工作量**：小～中｜**风险**：低
 - **开源证据**：侧栏就地确认卡片 [Escape 捕获阶段 `stopImmediatePropagation` + 删除中拦截全部 Tab 的完整焦点陷阱](https://github.com/MichengAI/dsh-archive-manager/blob/2f3a888348df473bff8ec4f160708bc51cc81d2e/src/client.ts#L4240-L4349)；[原生菜单挂载检测避免 slot/原生双入口蒸发](https://github.com/MichengAI/dsh-archive-manager/blob/2f3a888348df473bff8ec4f160708bc51cc81d2e/src/client.ts#L3838-L3849)；[批量反馈区分 deleted/skipped](https://github.com/MichengAI/dsh-archive-manager/blob/2f3a888348df473bff8ec4f160708bc51cc81d2e/src/client.ts#L2411-L2426)；[资源管理器路径白名单](https://github.com/MichengAI/dsh-archive-manager/blob/2f3a888348df473bff8ec4f160708bc51cc81d2e/src/explorer-path-policy.ts#L22-L30)；[主工作区大面板](https://github.com/MichengAI/dsh-archive-manager/blob/2f3a888348df473bff8ec4f160708bc51cc81d2e/src/sidebar-entry.ts#L287-L318)；[复制会话 ID](https://github.com/MichengAI/dsh-archive-manager/blob/2f3a888348df473bff8ec4f160708bc51cc81d2e/src/client.ts#L1242-L1248)。
 - **本地缺口证据**：行菜单对话框 [`SessionDeleteConfirm`](../src/client/62-delete.part#L255-L309) 依赖 `dialogOf` 兜底焦点陷阱（[`README:208-210`](../README.md#L208-L210)）；无打开目录/工作区右键/大面板。
 - **吸收方案**：强化 `dialogOf` 焦点陷阱与 Escape；路由增 `op:'openDir'`；`contextMenus.register({target:'workspace'})` 增工作区菜单。
 - **验收要点**：键盘全程可操作；打开目录只返回宿主事实解析的目录；菜单不重复/不蒸发。
-- **0.6.0 修订（历史记录；用户反馈）**：① 宿主会话菜单原生自带「复制 Session ID」，插件自加的复制按钮（行菜单 `copy-id` 行 + 详情面板按钮）**移除**，避免双入口；② `openDir` 原返回会话产物目录，改为返回**工作区目录**——注册表工作区规范路径优先、其次会话头部 `cwd`，须为绝对路径且调用时仍为现存目录（否则 `no-workspace`/`workspace-missing`），启动效果与原生「在应用中打开」一致，行图标用宿主自带工作区文件夹图标 `IconFolderCloseRegular`；③（**已被 0.8.0 取代**）悬停提示（行标题 id/禁用原因）与检索日期/闲置天数字段当时改用宿主注入的 `@deepseek-ai/dsh-client-ui-primitives` 的 `Tooltip`/`Input`（该模块在 `dsh-web-frontend/dist/assets/index-*.js` 模块表注册，经 `require` 取，不装包；原语不含日历组件，日期字段即原生 Input）。0.8.0 已彻底移除这些私有原语/客户端 store 的 `require`，控件与图标改为插件自供并有独立 fallback 与 a11y。
-- **未发布修订（历史记录；用户反馈，后合入 0.8.0）**：① 日期范围曾改插件自绘月历（借鉴宿主 schedule `DatePicker`/`PickerPopover` 视觉语言），试用后按用户决定**退回上一版** `Input type="date"` 日期字段（`61-date.part`、日历词典 13 键×8 语、月历用例一并移除）。**该日期范围字段随后在未发布清理中随检索工具栏与只读预览整体移除，现无日期筛选控件；“日期字段”表述仅指这段历史**。② 闲置天数「双层输入框」根因＝当时原生 Input wrapper 已带 chrome 而插件 CSS 仍给内层 input 画边框——内层只留排版，宽度上移到 wrapper（`.sa-idleField`）；0.8.0 的闲置天数输入已改为插件自供控件，历史类名仅作记录。③ 行菜单「打开工作区目录」与「归档会话」调位：open-dir 独立注册 `order: 500`（footer 块按 order 排序，原生归档 600），删除行保持 700。
+- **0.6.0 修订（历史记录；用户反馈）**：① 宿主会话菜单原生自带「复制 Session ID」，插件自加的复制按钮（行菜单 `copy-id` 行 + 详情面板按钮）**移除**，避免双入口；② `openDir` 原返回会话产物目录，改为返回**工作区目录**——注册表工作区规范路径优先、其次会话头部 `cwd`，须为绝对路径且调用时仍为现存目录（否则 `no-workspace`/`workspace-missing`），启动效果与原生「在应用中打开」一致，行图标用宿主自带工作区文件夹图标 `IconFolderCloseRegular`；③ 悬停提示（行标题 id/禁用原因）与检索日期/闲置天数字段当时改用宿主注入的 `@deepseek-ai/dsh-client-ui-primitives` 的 `Tooltip`/`Input`（该模块在 `dsh-web-frontend/dist/assets/index-*.js` 模块表注册，经 `require` 取，不装包；原语不含日历组件，日期字段即原生 Input）。0.8.0 曾彻底移除这些 UI 原语/客户端 store 的 `require`，控件与图标改为插件自供；**0.8.2 起按用户要求恢复原生 UI 原语优先（含 Tooltip/Input，缺失时保留已有自供 fallback 与 a11y 修复），仍不直接 require `dsh-client-store`；检索日期字段已随检索/预览移除**。
+- **未发布修订（历史记录；用户反馈，后合入 0.8.0）**：① 日期范围曾改插件自绘月历（借鉴宿主 schedule `DatePicker`/`PickerPopover` 视觉语言），试用后按用户决定**退回上一版** `Input type="date"` 日期字段（`61-date.part`、日历词典 13 键×8 语、月历用例一并移除）。**该日期范围字段随后在未发布清理中随检索工具栏与只读预览整体移除，现无日期筛选控件；“日期字段”表述仅指这段历史**。② 闲置天数「双层输入框」根因＝原生 Input wrapper 已带 chrome 而插件 CSS 仍给内层 input 画边框——内层只留排版，宽度上移到 wrapper（`.sa-idleField`）；0.8.0/0.8.1 曾改为插件自供控件，0.8.2 起恢复宿主原生 Input（缺失时仍走自供 fallback），`.sa-idleField` 再次用于原生 wrapper。③ 行菜单「打开工作区目录」与「归档会话」调位：open-dir 独立注册 `order: 500`（footer 块按 order 排序，原生归档 600），删除行保持 700。
 
 ---
 

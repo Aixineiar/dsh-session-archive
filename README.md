@@ -4,7 +4,7 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 > 归档只是把会话从侧栏收起，日志仍在磁盘；删除会移除日志及其派生数据，且不可撤销。
 
-> **0.8.1 已发布（2026-12-18，npm `latest`）**：请安装 `@aixineiar/dsh-session-archive@0.8.1`（或 `@latest`）。0.8.1 是文档准确性修正补丁（无功能变更），0.8.0 仍可用但建议升级；`0.7.1` 是坏包（客户端模块 id 与包名不一致，设置页不挂载）并已 deprecated，`0.0.0-stage` 是早期占位版本、也已 deprecated。旧 GitHub `v0.7.0`/`v0.7.1` 标签与 Release 已删除，Git 引用/历史已重建（本地旧对象已清除）；**但 GitHub 服务端仍可能保留未引用的旧 commit 对象并可按完整 SHA 访问，普通 Git/API 无法物理清除，需 GitHub Support/平台保留策略**。npm 旧版本因当前 granular token/2FA 策略无法 unpublish，仍会出现在版本列表中，请勿安装；详见 [CHANGELOG](CHANGELOG.md) 与 [发布流程](docs/RELEASING.md)。
+> **0.8.2 已发布（2026-12-20，npm `latest`）**：请安装 `@aixineiar/dsh-session-archive@0.8.2`（或 `@latest`）。0.8.2 将设置页控件恢复为 **DSH 原生 UI 组件优先**（`Button`、`SegmentedControl`、`Modal`、`Toast`、`Checkbox`、`Input`、`Tooltip`、`MenuItemButton` 与原生图标，并在 `dsh.client.external` 声明），宿主缺失模块或导出时回退到插件自供控件。0.8.1 为上一版文档准确性修正补丁，0.8.0 为更早发布、仍可用，建议升级到 0.8.2；`0.7.1` 是坏包（客户端模块 id 与包名不一致，设置页不挂载）并已 deprecated，`0.0.0-stage` 是早期占位版本、也已 deprecated。旧 GitHub `v0.7.0`/`v0.7.1` 标签与 Release 已删除，Git 引用/历史已重建（本地旧对象已清除）；**但 GitHub 服务端仍可能保留未引用的旧 commit 对象并可按完整 SHA 访问，普通 Git/API 无法物理清除，需 GitHub Support/平台保留策略**。npm 旧版本因当前 granular token/2FA 策略无法 unpublish，仍会出现在版本列表中，请勿安装；详见 [CHANGELOG](CHANGELOG.md) 与 [发布流程](docs/RELEASING.md)。
 
 ## 功能亮点
 
@@ -13,7 +13,7 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 - **级联与保护**：子代理会话随父会话级联删除；已归档的普通子会话由「同时删除已归档的子会话」控制（默认勾选；取消勾选时保留它们及其后代）。共享附件不回收，无法识别的目录项与 POSIX `session.lock` 保留。
 - **维护工具**：清理遗留缓存、重建缺失的列表缓存、清理孤儿子代理会话、重试待清理删除，以及按闲置天数预览并归档会话（「整理闲置」）。保护集覆盖当前会话、运行中、等待交互、待清理等对象。
 - **实时更新**：通过同源事件流同步页面状态，侧栏或其他窗口中的归档/取消归档会反映到设置页。
-- **界面**：跟随宿主主题与语言；危险操作有二次确认与焦点守卫，批量动作显示进度。设置页的控件与图标由插件自供，不 `require` 宿主私有 UI 原语或客户端 store。
+- **界面**：跟随宿主主题与语言；危险操作有二次确认与焦点守卫，批量动作显示进度。设置页优先使用 DSH 原生 UI 组件（`@deepseek-ai/dsh-client-ui-primitives`，在 `dsh.client.external` 声明），宿主未提供该模块时回退到插件自带的同契约控件与图标；仍不直接 `require` 客户端 store。
 
 ## 安装与启用
 
@@ -28,12 +28,12 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 本仓库是一个 DSH 组合包（bundle），`package.json` 已声明 `dsh.bundle` 并随包提供 `cordis.patch.yml`；发布包已包含生成的 `client.js`，无需额外构建。
 
-> **安装状态**：npm `latest` 为 `0.8.1`（2026-12-18 发布）；`0.8.0` 为上一发布、仍可用，建议升级。`0.7.1` 与 `0.0.0-stage` 已 deprecated 但仍留在 npm 版本列表（npm 当前凭据受 granular token/2FA 策略限制，无法 unpublish）；不要安装它们。
+> **安装状态**：npm `latest` 为 `0.8.2`（2026-12-20 发布）；`0.8.1` 为上一发布（文档修正补丁），`0.8.0` 为更早发布、仍可用，建议升级到 `0.8.2`。`0.7.1` 与 `0.0.0-stage` 已 deprecated 但仍留在 npm 版本列表（npm 当前凭据受 granular token/2FA 策略限制，无法 unpublish）；不要安装它们。
 
-**从 npm 安装（推荐）**：在 DSH 侧栏的 **插件（Plugins）** 页点 **添加插件（Add plugin）**，输入 `@aixineiar/dsh-session-archive@0.8.1`（或 `@latest`，当前指向 0.8.1），确认后安装。0.8.0 仍可用但建议升级；不要安装 `0.7.1` 或 `0.0.0-stage`（两者已 deprecated）。或使用 DSH CLI（同样带版本）：
+**从 npm 安装（推荐）**：在 DSH 侧栏的 **插件（Plugins）** 页点 **添加插件（Add plugin）**，输入 `@aixineiar/dsh-session-archive@0.8.2`（或 `@latest`，当前指向 0.8.2），确认后安装。0.8.1 为上一发布、0.8.0 更早，仍可用但建议升级；不要安装 `0.7.1` 或 `0.0.0-stage`（两者已 deprecated）。或使用 DSH CLI（同样带版本）：
 
 ```sh
-dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.1
+dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.2
 ```
 
 安装成功后插件会加入当前 profile 的 `dsh.profile.bundles`。重新加载或重启 DSH，进入 **设置 → 会话归档** 即可看到页面。
@@ -77,6 +77,7 @@ dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.1
 - **持久层列表不可读时 fail-closed**：`sessionPersistence.list()` 失败时，删除（含 `force`、dryRun、级联）、足迹、待删补偿、归档工作区以及列表/缓存/残留/孤儿/闲置等入口统一返回 `{ ok: false, error: 'storage-unreadable' }`，不会把读取失败当成空快照或“没有工件”：不删日志、不改归档/工作区记账、不 detach、不写待删队列、不报完成。读取恢复后按原有判定继续（SQLite 形状快照仍为 `unsupported-backend`，JSONL 正常）。
 - **宿主接缝依赖**：兼容范围下界为实测的 DSH 0.3.0-rc.4，部分依赖不是公开扩展契约（如 `workspaceRegistry.enqueueOperation`、`sessionPersistence.findLog`、直接 unlink/rmdir 日志、实验开关下的 `agents.create/resume` 包装）。插件对这些可选接缝做能力探测：缺失时回退到逐 id 串行、目录扫描证明缺失、不可用缓存重建、不做句柄捕获，并在宿主日志告警。升级 DSH 前请先在隔离 profile 复验。
 - **原生配置 UI 不展示两个配置键**：手写 `~standard` 的限制，见上文「配置」。
+- **原生 UI 组件依赖**：DSH 0.3.0-rc.4 的 `@deepseek-ai/dsh-client-ui-primitives` 是宿主内部模块，升级时可能变化。本项目按用户明确要求把它的 `Button`、`SegmentedControl`、`Modal`、`Toast`、`Checkbox`、`Input`、`Tooltip`、`MenuItemButton` 及图标作为设置页主控件，并在 `dsh.client.external` 中声明以便宿主先加载；该版本已实测。若宿主未提供模块或某个导出缺失，对应控件/图标独立回退到插件自带的同契约实现；升级 DSH 前请在隔离 profile 复验。
 - **无完整 lint/类型检查工具链**：仓库不安装 ESLint/Prettier/TypeScript，不引入 devDependencies 或 lockfile；`scripts/check-format.mjs` 只覆盖格式、语法与 shebang/可执行位一致性，不能替代完整的 lint 或类型检查。
 
 ## 开发与发布
@@ -86,9 +87,9 @@ dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.1
 - `npm run check:release`：`npm pack --ignore-scripts` 到系统临时目录并解包真实 tarball，校验文件 allowlist（不夹带 `.code-review/`、`.env*`、`tmp/`、`*.tgz`、测试等）、关键文件齐全、`package/client.js` 模块 id 等于包名且块包裹正确、CHANGELOG 最新标题与 `package.json` 版本一致；默认不写仓库、不联网、不发布。`scripts/check-*.mjs` 是仓库开发/发布门工具，不随用户 tarball 分发。
 - 真实宿主 / SQLite 冒烟测试（`test/remediation-runtime-real-host.test.js`、`test/remediation-runtime-sqlite.test.js`）默认**显式 skip**：CI 不预装 DSH，不能把 skip 当通过。需 opt-in 环境 `DSH_REAL_HOST_SMOKE=1`、`DSH_REAL_NODE=<运行 DSH CLI 的 Node/Electron 可执行文件>`、`DSH_REAL_CLI=<@deepseek-ai/dsh/lib/bin.js 路径>`（测试自建临时 `DSH_HOME`，忽略继承值，绝不使用真实 profile）。真实宿主 smoke 可用 `DSH_REAL_PLUGIN=<插件目录或已打包 tarball>` 指定被测物，用于验证本地产出的 tarball；启用后真实宿主会跑通隔离安装、真实 JSONL Session 的 archive → list → footprint → delete、真实 Web 认证，以及生成 client.js 的真实 transport 对真实 handler 的跨端链路（该环境四文件本地 14/14 通过）。
 - 测试包含 realtime 订阅上限/背压/回读预算、cache-rebuild 失败分支、标题与列表调用计数及 300 会话规模、批量归档与精确 detach 的调用计数回归；以实际 `node --test` 输出为准，不把旧计数当现行基线。
-- 浏览器端覆盖率：`node --test test/remediation-client-coverage.test.js` 用 Node 内置 `NODE_V8_COVERAGE` 分别报告 Node 主机侧与 vm 内执行的 `client.js`（本机自测 85.4% 行 1777/2080、251/298 函数；数值随测试变化，不代表全仓覆盖率）；设置 `DSH_CLIENT_COVERAGE_OUT=tmp/client-coverage.md` 可另存报告。测试另含 800 会话客户端预算（首批 50 行、加载更多 100 行、详情只发 1 次 footprint/0 次 list）。
+- 浏览器端覆盖率：`node --test test/remediation-client-coverage.test.js` 用 Node 内置 `NODE_V8_COVERAGE` 分别报告 Node 主机侧与 vm 内执行的 `client.js`（本机自测 85.7% 行 1798/2098、254/300 函数；数值随测试变化，不代表全仓覆盖率）；设置 `DSH_CLIENT_COVERAGE_OUT=tmp/client-coverage.md` 可另存报告。测试另含 800 会话客户端预算（首批 50 行、加载更多 100 行、详情只发 1 次 footprint/0 次 list）。
 - 结构现状：服务层 `createService` 已拆为薄门面加 `lib/archive-core.js` / `archive-listing.js` / `archive-maintenance.js` / `archive-delete.js` / `archive-compensation.js` 五个模块；客户端 `ArchiveSection` 已抽出 hooks、对话框子组件与纯 helpers（约 587 行），剩余 action controllers 是已知残余债（本轮接受不强拆）。
-- 发布步骤、Trusted Publishing 配置与旧版本弃用/清理记录见 [docs/RELEASING.md](docs/RELEASING.md)。**0.8.1 已发布（2026-12-18，npm latest）；0.8.0 为上一发布，仍可用但建议升级**；npm 上保留的 `0.7.1` / `0.0.0-stage` 已 deprecated（无法由当前凭据 unpublish），请使用 0.8.1。
+- 发布步骤、Trusted Publishing 配置与旧版本弃用/清理记录见 [docs/RELEASING.md](docs/RELEASING.md)。**0.8.2 已发布（2026-12-20，npm latest）；0.8.1 为上一发布，0.8.0 为更早发布，仍可用但建议升级**；npm 上保留的 `0.7.1` / `0.0.0-stage` 已 deprecated（无法由当前凭据 unpublish），请使用 0.8.2。
 
 ## 许可
 

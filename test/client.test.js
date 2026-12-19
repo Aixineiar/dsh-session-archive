@@ -247,8 +247,8 @@ test('apply registers the page, both overlays and the row action', () => {
   assert.equal(slots[0].spec.id, 'session-archive')
   assert.equal(typeof slots[0].spec.label(), 'string')
   assert.equal(slots[2].spec.id, 'session-archive')
-  /* The glyphs are self-supplied (no Host icon package): the registrars return an
-   * inline SVG even in a sandbox that exposes only `react`. */
+  /* Without a Host primitives module in this sandbox, the registrars return the
+   * page's fallback inline SVG; the native icon path is covered separately. */
   const archiveGlyph = mount(slots[2].component({ size: 16, active: true }))
   assert.equal(archiveGlyph.type, 'svg')
   assert.equal(archiveGlyph.props['aria-hidden'], 'true')
@@ -1614,11 +1614,134 @@ test('TK-39: the row menu opens the workspace folder through the official launch
   assert.deepEqual(launched, [{ app: 'explorer', path: '/home/user/project' }])
 })
 
-test('TK-31: the page ships its own controls and never requires a private Host module', async () => {
+/** Native Host primitives stand-in that marks which components the page picked. */
+function nativeUiStub() {
+  const Button = (props) => React.createElement('button', { ...props, type: 'button', 'data-native': 'Button' }, props.children)
+  const Tooltip = ({ label, children }) => React.createElement('span', { 'data-native': 'Tooltip', 'data-label': label }, children)
+  const SegmentedControl = ({ id, value, options = [], label }) => React.createElement('div', {
+    'data-native': 'SegmentedControl',
+    role: 'tablist',
+    id,
+    'aria-label': label,
+  }, options.map((option) => React.createElement('span', { key: option.value, 'data-value': option.value, 'data-active': String(option.value === value) }, option.label)))
+  const Modal = ({ open, title, children, footer }) => open === true
+    ? React.createElement('div', { 'data-native': 'Modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, children, footer)
+    : null
+  const Toast = ({ text, tone }) => React.createElement('div', { 'data-native': 'Toast', role: 'alert', 'data-tone': tone ?? '' }, text)
+  const Checkbox = ({ checked, onChange, label, disabled }) => React.createElement('label', { 'data-native': 'Checkbox' },
+    React.createElement('input', { type: 'checkbox', checked, disabled, onChange: (event) => onChange(event.target.checked) }),
+    label)
+  const Input = ({ icon, className, ...rest }) => React.createElement('span', { 'data-native': 'Input', className },
+    icon ?? null,
+    React.createElement('input', rest))
+  const MenuItemButton = ({ children, onSelect, danger }) => React.createElement('button', {
+    'data-native': 'MenuItemButton',
+    type: 'button',
+    role: 'menuitem',
+    'data-danger': String(danger === true),
+    onClick: onSelect,
+  }, children)
+  const icon = (name) => ({ size, className }) => React.createElement('svg', { 'data-native': name, width: size, className })
+  return {
+    Button,
+    Tooltip,
+    SegmentedControl,
+    Modal,
+    Toast,
+    Checkbox,
+    Input,
+    MenuItemButton,
+    IconArchiveOutlineMedium: icon('IconArchiveOutlineMedium'),
+    IconTrashOutlineRegular: icon('IconTrashOutlineRegular'),
+    IconFolderCloseRegular: icon('IconFolderCloseRegular'),
+  }
+}
+
+test('native UI: the page binds every control and icon to the Host primitives when available', async () => {
+  const parent = sampleRow('session-parent', { archived: true, canDelete: true })
+  const child = sampleRow('session-child', { archived: true })
+  const withCascade = [
+    { ...plannedOf('session-child'), taken: 'child' },
+    plannedOf('session-parent'),
+  ]
+  const withoutCascade = [plannedOf('session-parent')]
+  const route = scriptedRoute((body) => {
+    if (body.op === 'delete' && body.dryRun === true) {
+      return { ok: true, planned: body.cascade === false ? withoutCascade : withCascade, deferred: [], failed: [] }
+    }
+    if (body.op === 'delete') {
+      return { ok: true, deleted: [{ id: 'session-parent', bytes: 256, complete: true }], deferred: [], failed: [], partial: [] }
+    }
+    return listPayload({ active: [sampleRow('session-a')], archived: [parent, child] })
+  })
+  const page = mountLive(route.fetch, {
+    t: zhReader,
+    modules: { '@deepseek-ai/dsh-client-ui-primitives': nativeUiStub() },
+  })
+  let tree = await page.mount()
+  const native = (node, name) => collect(node, (entry) => entry.props?.['data-native'] === name)
+
+  /* The toolbar, row actions and tablist are the injected Host components. */
+  assert.ok(native(tree, 'Button').length > 0, 'buttons use the native Button')
+  assert.equal(native(tree, 'SegmentedControl').length, 1, 'the filter uses the native SegmentedControl')
+  assert.equal(native(tree, 'SegmentedControl')[0].props['aria-label'], zhReader('filterLabel'))
+  assert.ok(native(tree, 'Tooltip').some((entry) => entry.props['data-label'] === 'session-a'), 'the row title id uses the native Tooltip')
+  assert.equal(clientSource.includes('@deepseek-ai/dsh-client-ui-primitives'), true)
+  assert.equal(clientSource.includes('const primitives = optional(\'@deepseek-ai/dsh-client-ui-primitives\')'), true)
+  for (const [exportName, fallback] of [
+    ['Button', 'fallbackButton'], ['SegmentedControl', 'fallbackSegmented'], ['Modal', 'fallbackModal'],
+    ['Toast', 'fallbackToast'], ['Checkbox', 'fallbackCheckbox'], ['MenuItemButton', 'fallbackMenuRow'],
+    ['Tooltip', 'fallbackTooltip'], ['Input', 'fallbackInput'],
+  ]) {
+    assert.equal(clientSource.includes(`pick('${exportName}', ${fallback})`), true, `${exportName} must be selected from Host primitives with a fallback`)
+  }
+  const fallbackClasses = collect(tree, (entry) => typeof entry.props?.className === 'string' && /(?:^| )sa-fb[A-Z]/.test(entry.props.className))
+  assert.equal(fallbackClasses.length, 0, 'the native path does not mount the local fallback controls')
+
+  /* The idle dialog uses the native Modal and Input, with props intact. */
+  click(tree, zhReader('idleAction'))
+  tree = await page.flush()
+  assert.equal(native(tree, 'Modal').length, 1, 'the idle dialog uses the native Modal')
+  const fields = native(tree, 'Input')
+  assert.equal(fields.length, 1, 'the days field uses the native Input')
+  const idleInput = collect(fields[0], (entry) => entry.type === 'input')[0]
+  assert.ok(idleInput !== undefined, 'the native Input wraps a native input element')
+  assert.equal(idleInput.props['aria-label'], zhReader('idleDaysLabel'))
+  assert.equal(idleInput.props.type, 'number')
+
+  /* The bulk delete dialog gets the native cascade Checkbox. */
+  click(tree, zhReader('cancel'))
+  tree = await page.flush()
+  click(tree, zhReader('deleteAll'))
+  tree = await page.flush()
+  assert.equal(native(tree, 'Checkbox').length, 1, 'the cascade toggle uses the native Checkbox')
+  assert.equal(native(tree, 'Modal').length, 1, 'the delete confirmation uses the native Modal')
+
+  /* A completed delete raises the native Toast through the notice overlay. */
+  click(tree, zhReader('deleteConfirm'))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await page.flush()
+  const noticeEntry = page.slots.find((entry) => entry.spec.name === 'shell.overlay' && entry.spec.id === 'session-archive-notice')
+  assert.ok(noticeEntry !== undefined, 'the notice overlay is registered')
+  const noticeStore = noticeEntry.spec.inject().hooks.notice
+  const toast = await page.render(noticeEntry.component, { useNotice: (selector) => selector(noticeStore.getSnapshot()) })
+  assert.equal(native(toast, 'Toast').length, 1, 'page notices use the native Toast')
+
+  /* Native archive, delete and workspace glyphs supply every registered icon slot. */
+  const archiveSlot = page.slots.find((entry) => entry.spec.name === 'settings.section.icon' && entry.spec.id === 'session-archive')
+  const archiveGlyph = await page.render(archiveSlot.component, { size: 16, active: true })
+  assert.equal(archiveGlyph.props['data-native'], 'IconArchiveOutlineMedium')
+  const deleteSlot = page.slots.find((entry) => entry.spec.name === 'contextMenu.icon' && entry.spec.key === 'session-archive.delete')
+  const deleteGlyph = await page.render(deleteSlot.component, { size: 14 })
+  assert.equal(deleteGlyph.props['data-native'], 'IconTrashOutlineRegular')
+  const folderSlot = page.slots.find((entry) => entry.spec.name === 'contextMenu.icon' && entry.spec.key === 'session-archive.open-dir')
+  const folderGlyph = await page.render(folderSlot.component, { size: 14 })
+  assert.equal(folderGlyph.props['data-native'], 'IconFolderCloseRegular')
+})
+
+test('TK-31 regression: without Host primitives the page keeps its own controls', async () => {
   /* `loadExports` throws on any require other than `react`: mounting the page at
-   * all proves the bundle needs neither the private UI-primitives package nor
-   * the optional client store. */
-  assert.equal(clientSource.includes('@deepseek-ai/dsh-client-ui-primitives'), false)
+   * all proves the bundle still renders without the optional native module. */
   assert.equal(clientSource.includes('@deepseek-ai/dsh-client-store'), false)
   const row = sampleRow('session-a', { archived: true })
   const activeRow = sampleRow('session-b')

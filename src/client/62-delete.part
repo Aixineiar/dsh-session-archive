@@ -11,7 +11,7 @@ const DELETE_LISTS = ['deleted', 'deferred', 'failed', 'partial']
  * the row names its own icon key instead of importing the shipped `workspace.*` one. */
 const DELETE_ICON_KEY = 'session-archive.delete'
 
-/** The glyph behind {@link DELETE_ICON_KEY}; a Host without it renders the label alone. */
+/** The glyph behind {@link DELETE_ICON_KEY}; native when exported, fallback otherwise. */
 function DeleteIconSlot(props) {
   return IconTrash === null ? null : h(IconTrash, { size: typeof props.size === 'number' ? props.size : 14 })
 }

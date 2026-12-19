@@ -194,7 +194,7 @@ export function validateManifest(manifest) {
   const external = manifest.dsh?.client?.external
   if (external !== undefined) {
     check(Array.isArray(external) && external.every((entry) => typeof entry === 'string'), 'dsh.client.external must be an array of module names')
-    check(!external.includes('@deepseek-ai/dsh-client-ui-primitives'), 'dsh.client.external must not declare the private UI primitives package; the client supplies its own controls')
+    check(external.includes('@deepseek-ai/dsh-client-ui-primitives'), 'dsh.client.external must declare @deepseek-ai/dsh-client-ui-primitives for the native UI components')
     check(!external.includes('@deepseek-ai/dsh-client-store'), 'dsh.client.external must not declare the private client store; the client keeps its own snapshot store')
   }
   check(manifest.engines?.node === '>=22', 'engines.node must stay >=22 (tested in CI)')

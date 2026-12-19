@@ -1,8 +1,9 @@
-// TK-44 / T-Web-#4: the page now ships its own fallback controls, so the modal
-// focus lifecycle and the tablist keyboard contract are the DEFAULT path. This
-// file renders the real bundle against a small React runtime that actually runs
-// effect cleanups and compares dependencies, plus a minimal DOM (refs, focus,
-// querySelectorAll) — none of which test/client.test.js's eager stand-ins do.
+// TK-44 / T-Web-#4: when the Host does not provide its native primitives, the
+// page's local fallback controls carry the modal focus lifecycle and the
+// tablist keyboard contract. This file renders the real bundle without that
+// module against a small React runtime that actually runs effect cleanups and
+// compares dependencies, plus a minimal DOM (refs, focus, querySelectorAll) —
+// none of which test/client.test.js's eager stand-ins do.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -391,7 +392,7 @@ test('TK-44: fallback Modal keeps focus while typing and restores it only on clo
   idleButton.props.onClick()
   await runtime.react.flush()
   const dialog = runtime.doc.__nodes.find((node) => node.props.role === 'dialog')
-  assert.ok(dialog !== undefined, 'the self-supplied modal rendered')
+  assert.ok(dialog !== undefined, 'the fallback modal rendered')
   assert.equal(dialog.props['aria-modal'], 'true')
   assert.equal(dialog.props['aria-labelledby'], 'dsh-session-archive-dialog-title')
   const input = dialog.querySelectorAll('input')[0]

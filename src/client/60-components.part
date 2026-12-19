@@ -4,10 +4,9 @@
  * confirmation request. Both are snapshot stores, so a message or a pending request
  * re-renders only the surface that reads it, never the list underneath.
  *
- * The store is local on purpose. The optional Host client-store package is not
- * part of the public client baseline, and the local snapshot store is complete:
- * the page must keep rendering on a Host composition that ships neither it nor
- * the private UI primitives. */
+ * The store is local on purpose. The page still keeps rendering on a Host
+ * composition without the optional client-store package; its controls use the
+ * Host's native UI components when present and their local fallbacks otherwise. */
 function createStore(initial) {
   let snapshot = initial
   const listeners = new Set()

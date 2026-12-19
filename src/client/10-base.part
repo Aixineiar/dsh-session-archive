@@ -1,10 +1,19 @@
 // @fragment base — host modules, element factory, namespace and route address.
 
-/* React is the only module this bundle asks the Host for. Every control and
- * glyph is supplied by the page itself, so a Host composition without the
- * private UI-primitives package (or the optional client store) still renders
- * the whole settings page instead of depending on non-baseline modules. */
+/* The Host's native UI components are the page's primary controls. Their
+ * module is optional at load time only so a Host composition that does not
+ * ship it keeps a complete, accessible set of local fallback controls instead
+ * of failing to render. `dsh.client.external` declares this runtime request. */
+function optional(name) {
+  try {
+    return require(name) || {}
+  } catch {
+    return {}
+  }
+}
+
 const React = require('react')
+const primitives = optional('@deepseek-ai/dsh-client-ui-primitives')
 const h = React.createElement
 const Fragment = React.Fragment
 

@@ -49,7 +49,8 @@ function apply(ctx) {
     name: 'contextMenu.icon',
     key: DELETE_ICON_KEY,
   }, DeleteIconSlot))
-  /* The workspace folder glyph: this page's own inline SVG, no Host icon package. */
+  /* The workspace folder glyph: the Host native icon when shipped, with the
+   * page's own fallback glyph when the module is absent. */
   ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
     name: 'contextMenu.icon',
     key: OPEN_DIR_ICON_KEY,
@@ -57,7 +58,8 @@ function apply(ctx) {
   /* Copying the Session id is the shell's native menu action; this plugin offers
    * only what the shell does not: the workspace folder and the delete. The footer
    * (afterContent) block sorts by order and the built-in archive row sits at 600,
-   * so the folder registers at 500 to read ABOVE 归档会话, the delete at 700 below. */
+   * so the folder registers at 500 to read ABOVE the native archive row, and the
+   * delete at 700 below. */
   ctx.effect(() => ctx.contextMenus.register({
     id: 'session.archive-open-dir',
     target: 'session',
