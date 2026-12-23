@@ -865,18 +865,20 @@ test('a projection-record failure is never reported as a completed delete', asyn
   }
 })
 
-test('a Host delete seam is trusted only when the log is really gone', async () => {
+test('a Host delete reservation is trusted only when the log is really gone', async () => {
   const state = await fx.createFixture()
   try {
     fx.addWorkspace(state, 'W1', ['session-a'])
     await fx.addSession(state, 'session-a', { archived: true })
     const service = createService({ homeDir: state.home })
     const ctx = fx.contextOf(state)
-    /* A same-named method that does nothing. `delete` is not in the shipped
-     * contract, so the plugin must never take its silence for a removal. */
-    ctx.sessionPersistence.delete = async (id) => {
-      void id
-    }
+    /* A reservation whose delete() does nothing. The plugin must never take its
+     * silence for a removal; only a fresh stat/scan may. */
+    ctx.sessionPersistence.capabilities = () => ({ delete: true })
+    ctx.sessionPersistence.reserveDeletion = async (id) => ({
+      delete: async () => { void id },
+      release: async () => {},
+    })
     const outcome = await service.deleteMany(ctx, ['session-a'])
     assert.equal(outcome.deleted.length, 1)
     assert.equal(outcome.deleted[0].complete, true)
@@ -890,19 +892,87 @@ test('a Host delete seam is trusted only when the log is really gone', async () 
   }
 })
 
-test('a Host delete seam that really removes the log is used and reported as such', async () => {
+test('a Host delete reservation that really removes the log is used and reported as such', async () => {
   const state = await fx.createFixture()
   try {
     fx.addWorkspace(state, 'W1', ['session-a'])
     await fx.addSession(state, 'session-a', { archived: true })
     const service = createService({ homeDir: state.home })
     const ctx = fx.contextOf(state)
-    ctx.sessionPersistence.delete = async (id) => {
-      state.snapshots.delete(id)
-    }
+    ctx.sessionPersistence.capabilities = () => ({ delete: true })
+    ctx.sessionPersistence.reserveDeletion = async (id) => ({
+      delete: async () => { state.snapshots.delete(id) },
+      release: async () => {},
+    })
     const outcome = await service.deleteMany(ctx, ['session-a'])
     assert.equal(outcome.deleted[0].complete, true)
     assert.equal(outcome.deleted[0].via, 'seam')
+  } finally {
+    await fx.destroyFixture(state)
+  }
+})
+
+test('a backend reporting capabilities().delete false keeps the plugin pipeline and is never asked to reserve', async () => {
+  const state = await fx.createFixture()
+  try {
+    fx.addWorkspace(state, 'W1', ['session-a'])
+    await fx.addSession(state, 'session-a', { archived: true })
+    const service = createService({ homeDir: state.home })
+    const ctx = fx.contextOf(state)
+    let reserved = 0
+    ctx.sessionPersistence.capabilities = () => ({ delete: false })
+    ctx.sessionPersistence.reserveDeletion = async () => {
+      reserved += 1
+      throw new Error('reserveDeletion must not be called when delete is unsupported')
+    }
+    const outcome = await service.deleteMany(ctx, ['session-a'])
+    assert.equal(reserved, 0)
+    assert.equal(outcome.deleted[0].complete, true)
+    assert.equal(outcome.deleted[0].via, 'plugin')
+  } finally {
+    await fx.destroyFixture(state)
+  }
+})
+
+test('a refused delete reservation falls back to the plugin pipeline', async () => {
+  const state = await fx.createFixture()
+  try {
+    fx.addWorkspace(state, 'W1', ['session-a'])
+    await fx.addSession(state, 'session-a', { archived: true })
+    const service = createService({ homeDir: state.home })
+    const ctx = fx.contextOf(state)
+    ctx.sessionPersistence.capabilities = () => ({ delete: true })
+    ctx.sessionPersistence.reserveDeletion = async () => {
+      const error = new Error('the Session already has a writer')
+      error.name = 'SessionAlreadyOwnedError'
+      throw error
+    }
+    const outcome = await service.deleteMany(ctx, ['session-a'])
+    assert.equal(outcome.deleted[0].complete, true)
+    assert.equal(outcome.deleted[0].via, 'plugin')
+    assert.equal(state.logs.some(([, message]) => message.includes('delete seam refused')), true)
+  } finally {
+    await fx.destroyFixture(state)
+  }
+})
+
+test('a failed reservation delete releases the reservation before falling back', async () => {
+  const state = await fx.createFixture()
+  try {
+    fx.addWorkspace(state, 'W1', ['session-a'])
+    await fx.addSession(state, 'session-a', { archived: true })
+    const service = createService({ homeDir: state.home })
+    const ctx = fx.contextOf(state)
+    let releases = 0
+    ctx.sessionPersistence.capabilities = () => ({ delete: true })
+    ctx.sessionPersistence.reserveDeletion = async () => ({
+      delete: async () => { throw new Error('rename failed') },
+      release: async () => { releases += 1 },
+    })
+    const outcome = await service.deleteMany(ctx, ['session-a'])
+    assert.equal(releases, 1, 'the reservation must be released when delete() rejects')
+    assert.equal(outcome.deleted[0].complete, true)
+    assert.equal(outcome.deleted[0].via, 'plugin')
   } finally {
     await fx.destroyFixture(state)
   }
@@ -1023,12 +1093,16 @@ test('a seam delete that leaves an unaccounted file reports the directory as kep
     await fx.addDerivedFile(state, 'session-a')
     const service = createService({ homeDir: state.home })
     const ctx = fx.contextOf(state)
-    /* A Host seam that really removes the log and nothing else. */
+    /* A Host reservation that really removes the log and nothing else. */
     const log = fx.logPath(state, 'session-a')
-    ctx.sessionPersistence.delete = async (id) => {
-      state.snapshots.delete(id)
-      await fs.rm(log, { force: true })
-    }
+    ctx.sessionPersistence.capabilities = () => ({ delete: true })
+    ctx.sessionPersistence.reserveDeletion = async (id) => ({
+      delete: async () => {
+        state.snapshots.delete(id)
+        await fs.rm(log, { force: true })
+      },
+      release: async () => {},
+    })
     const preview = await service.deleteMany(ctx, ['session-a'], { dryRun: true })
     const before = preview.planned[0].bytes
     const outcome = await service.deleteMany(ctx, ['session-a'])

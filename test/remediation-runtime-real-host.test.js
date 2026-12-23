@@ -1,14 +1,19 @@
 /**
- * Real DSH 0.3.0-rc.4 host smoke (TK-49 / TK-2 reuse).
+ * Real DSH 0.4.0-alpha.1 host smoke (TK-49 / TK-2 reuse).
  *
  * Opt-in only. Without `DSH_REAL_HOST_SMOKE=1` this test is skipped: CI images
  * do not ship a DeepSeek Harness runtime, and a skip is reported as a skip, not
  * as a pass. With the env below it boots the real CLI against a throwaway
  * `DSH_HOME`, installs the plugin there, seeds one real JSONL Session with the
- * installed rc.4 persistence provider, authenticates through the real Web
- * session cookie, confirms the bundle is part of the boot page, and drives the
- * real Host route through archive -> list -> footprint -> delete dry-run ->
- * delete. A completed delete must remove the seeded real session file.
+ * installed 0.4.0-alpha.1 persistence provider, authenticates through the real
+ * Web session cookie, confirms the bundle is part of the boot page, and drives
+ * the real Host route through archive -> list -> unarchive -> list -> archive
+ * (workspace batch) -> openDir -> footprint -> delete dry-run -> delete. The
+ * seeded workspace uses the 0.4.0-alpha.1 domain v3 shape (a default environment
+ * owns the directory; the Workspace record has no path) so openDir proves the
+ * environment-based resolution against the real registry. A completed delete
+ * must remove the seeded real session file through the Host's deletion
+ * reservation (`via: 'seam'`) and release the workspace accounting.
  *
  * Never point `DSH_HOME` at a real profile: this test always creates its own
  * `mkdtemp` home and ignores any inherited `DSH_HOME`. It does not edit the
@@ -39,7 +44,7 @@ const RUNTIME = process.env.DSH_REAL_NODE || process.execPath
 const CLI = process.env.DSH_REAL_CLI || ''
 const PLUGIN = process.env.DSH_REAL_PLUGIN || ROOT
 
-/** Seed one real JSONL Session through the installed rc.4 persistence provider. */
+/** Seed one real JSONL Session through the installed 0.4.0-alpha.1 persistence provider. */
 const SEED_SCRIPT = [
   "import { dirname, join, resolve } from 'node:path'",
   "import { pathToFileURL } from 'node:url'",
@@ -126,7 +131,7 @@ async function waitPortClosed(port, timeoutMs = 4000) {
   }
 }
 
-test('real DSH 0.3.0-rc.4 host boots the plugin and serves its route', {
+test('real DSH 0.4.0-alpha.1 host boots the plugin and serves its route', {
   timeout: 180_000,
   skip: ENABLED && CLI !== ''
     ? false
@@ -134,6 +139,7 @@ test('real DSH 0.3.0-rc.4 host boots the plugin and serves its route', {
 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-archive-realhost-'))
   const workspace = join(home, 'workspace')
+  const workspaceEnv = join(home, 'workspace-env')
   const env = {
     ...process.env,
     DSH_HOME: home,
@@ -146,6 +152,7 @@ test('real DSH 0.3.0-rc.4 host boots the plugin and serves its route', {
   let output = ''
   try {
     await mkdir(workspace, { recursive: true })
+    await mkdir(workspaceEnv, { recursive: true })
     /* 1. Install the local package into the throwaway profile. */
     const install = spawnSync(RUNTIME, [CLI, 'plugin', '--profile', 'web', 'add', PLUGIN], {
       cwd: home,
@@ -187,6 +194,38 @@ test('real DSH 0.3.0-rc.4 host boots the plugin and serves its route', {
     assert.equal(typeof seeded.file, 'string', 'the provider did not report a session file')
     sessionFile = seeded.file
     assert.equal((await stat(sessionFile)).isFile(), true, 'the seeded real session file is missing before boot')
+
+    /* 1c. Seed the workspace domain in its real v3 shape: the directory belongs
+     * to the default environment, not to the Workspace record. The Host's
+     * registry migrates nothing here; it opens this v3 file directly. */
+    await mkdir(join(home, 'storages'), { recursive: true })
+    await writeFile(join(home, 'storages', 'workspace.json'), JSON.stringify({
+      unit: { name: 'workspace', version: 3 },
+      global: {
+        initialized: true,
+        workspaceIds: ['ws-real'],
+        archivedSessionIds: [],
+        pinnedSessionIds: [],
+      },
+      tables: {
+        workspaces: {
+          'ws-real': {
+            title: 'Real workspace',
+            defaultEnvironmentId: 'env-real',
+            sessionIds: ['real-session'],
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+        },
+        environments: {
+          'env-real': {
+            resources: [{ kind: 'dir', path: workspaceEnv }],
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+        },
+      },
+    }, null, 2), 'utf8')
 
     /* 2. Boot the real web host on an ephemeral loopback port. */
     child = spawn(RUNTIME, [CLI, 'web', '--no-open', '--host', '127.0.0.1', '--port', '0'], {
@@ -327,6 +366,24 @@ test('real DSH 0.3.0-rc.4 host boots the plugin and serves its route', {
     const archiveRow = (listedAfterArchive.archived ?? []).find((row) => row.id === 'real-session')
     assert.notEqual(archiveRow, undefined, redact(JSON.stringify(listedAfterArchive)))
     assert.equal(archiveRow.archived, true)
+    assert.equal(archiveRow.workspace, 'Real workspace', redact(JSON.stringify(archiveRow)))
+
+    /* Unarchive restores the Session to the active list, then archive it again
+     * so the deletion pipeline runs against the archived state. */
+    const restored = await okPost({ op: 'unarchive', ids: ['real-session'] }, 'unarchive real session')
+    assert.equal((restored.done ?? []).includes('real-session'), true, redact(JSON.stringify(restored)))
+    const listedAfterUnarchive = await okPost({ op: 'list' }, 'list unarchived real session')
+    assert.equal((listedAfterUnarchive.archived ?? []).some((row) => row.id === 'real-session'), false)
+    assert.equal((listedAfterUnarchive.active ?? []).some((row) => row.id === 'real-session'), true)
+    const archivedAgain = await okPost({ op: 'archiveWorkspace', workspaceId: 'ws-real' }, 'archive real workspace again')
+    assert.equal((archivedAgain.done ?? []).includes('real-session'), true, redact(JSON.stringify(archivedAgain)))
+
+    /* The folder opener resolves the workspace's default-environment main
+     * directory through the real v3 registry (the header cwd is `workspace`,
+     * so only the environment path can produce `workspaceEnv`). */
+    const opened = await okPost({ op: 'openDir', ids: ['real-session'] }, 'open real session directory')
+    assert.equal(opened.ok, true)
+    assert.equal(opened.path, workspaceEnv)
 
     const footprint = await okPost({ op: 'footprint', ids: ['real-session'] }, 'footprint real session')
     const footRow = (footprint.items ?? []).find((row) => row.id === 'real-session')
@@ -345,6 +402,7 @@ test('real DSH 0.3.0-rc.4 host boots the plugin and serves its route', {
     const deletedRow = (deleted.deleted ?? []).find((row) => row.id === 'real-session')
     assert.notEqual(deletedRow, undefined, redact(JSON.stringify(deleted)))
     assert.equal(deletedRow.complete, true, redact(JSON.stringify(deleted)))
+    assert.equal(deletedRow.via, 'seam', redact(JSON.stringify(deleted)))
     await assert.rejects(
       () => stat(sessionFile),
       (error) => error?.code === 'ENOENT',
@@ -352,6 +410,11 @@ test('real DSH 0.3.0-rc.4 host boots the plugin and serves its route', {
     )
     const listedAfterDelete = await okPost({ op: 'list' }, 'list after real delete')
     assert.equal((listedAfterDelete.archived ?? []).some((row) => row.id === 'real-session'), false, redact(JSON.stringify(listedAfterDelete)))
+
+    /* The real registry released the v3 workspace accounting and archive entry. */
+    const workspaceDoc = JSON.parse(await readFile(join(home, 'storages', 'workspace.json'), 'utf8'))
+    assert.equal(workspaceDoc.tables.workspaces['ws-real'].sessionIds.includes('real-session'), false)
+    assert.equal(workspaceDoc.global.archivedSessionIds.includes('real-session'), false)
   } finally {
     stopHost(child, port)
     if (port !== undefined) await waitPortClosed(port)

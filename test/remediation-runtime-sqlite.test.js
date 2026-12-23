@@ -3,7 +3,7 @@
  *
  * Opt-in only, using the same environment switch as the real-host smoke:
  * `DSH_REAL_HOST_SMOKE=1`, `DSH_REAL_NODE` (Electron exe) and `DSH_REAL_CLI`
- * (the installed DSH 0.3.0-rc.4 `.../dsh/lib/bin.js`). The installed provider
+ * (the installed DSH 0.4.0-alpha.1 `.../dsh/lib/bin.js`). The installed provider
  * and Cordis are loaded from the DSH runtime, never from this repository.
  *
  * A throwaway Cordis context starts the real `dsh-session-persistence-sqlite`
@@ -49,6 +49,7 @@ const HELPER = [
   "const fiber = cctx.plugin(sqlite, { root, compression: 'zstd', listConcurrency: 1, recovery: 'replace', coldAfterDays: 30 })",
   "await fiber.await()",
   "const persistence = cctx.get('sessionPersistence')",
+  "const capabilities = typeof persistence.capabilities === 'function' ? persistence.capabilities() : null",
   "const id = 'sqlite-session'",
   "const state = await fx.createFixture()",
   "let result = null",
@@ -70,6 +71,7 @@ const HELPER = [
   "  const stillThere = await persistence.stat(id) !== undefined",
   "  const listed = await persistence.list()",
   "  result = {",
+  "    capabilities,",
   "    statKeys: Object.keys(stat),",
   "    hasLocation: Object.hasOwn(stat, 'location') || stat.location !== undefined,",
   "    eventCount: stat.eventCount,",
@@ -155,10 +157,13 @@ test('the real installed SQLite provider is refused as unsupported-backend witho
       'the fixture home must be removed by the helper before the test continues',
     )
 
-    /* 1. The installed rc.4 provider itself reports no JSONL location. */
+    /* 1. The installed 0.4.0-alpha.1 provider itself reports no JSONL location
+     * and reports the deletion capability as unsupported, so the plugin's
+     * reservation seam is never attempted. */
     assert.deepEqual(result.statKeys.sort(), ['eventCount', 'formatStatus', 'header', 'revision'])
     assert.equal(result.hasLocation, false)
     assert.equal(typeof result.eventCount, 'number')
+    assert.deepEqual(result.capabilities, { delete: false })
 
     /* 2. Footprint refuses the unsupported backend: no bytes field, never a
      * misleading 0-byte/no-artifact footprint. */

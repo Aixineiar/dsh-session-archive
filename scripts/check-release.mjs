@@ -198,12 +198,12 @@ export function validateManifest(manifest) {
     check(!external.includes('@deepseek-ai/dsh-client-store'), 'dsh.client.external must not declare the private client store; the client keeps its own snapshot store')
   }
   check(manifest.engines?.node === '>=22', 'engines.node must stay >=22 (tested in CI)')
-  check(manifest.engines?.dsh === '>=0.3.0-rc.4 <0.4.0-0', 'engines.dsh must declare the verified DSH 0.3.0-rc.4 lower bound')
+  check(manifest.engines?.dsh === '^0.4.0-alpha.1', 'engines.dsh must declare the verified DSH 0.4.0-alpha.1 range')
   for (const peer of ['@deepseek-ai/dsh', '@deepseek-ai/dsh-session-projection-cache', '@deepseek-ai/dsh-storage-domain']) {
     check(manifest.peerDependencies?.[peer] === manifest.engines.dsh, `${peer} peer range must match engines.dsh`)
     check(manifest.peerDependenciesMeta?.[peer]?.optional === true, `${peer} peer must remain optional`)
   }
-  check(manifest.peerDependencies?.['@deepseek-ai/cordis'] === '~4.2.0-alpha.4', 'cordis peer must remain ~4.2.0-alpha.4 (satisfied by the rc.4 host dependency)')
+  check(manifest.peerDependencies?.['@deepseek-ai/cordis'] === '~4.2.2-alpha.3', 'cordis peer must remain ~4.2.2-alpha.3 (satisfied by the 0.4.0-alpha.1 host dependency)')
   check(manifest.publishConfig?.access === 'public', 'publishConfig.access must be public')
   check(manifest.publishConfig?.provenance === true, 'publishConfig.provenance must be enabled')
   for (const key of ['build:client', 'check:client', 'check:format', 'check:release', 'test', 'verify']) {

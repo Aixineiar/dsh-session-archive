@@ -10,9 +10,9 @@ import * as fx from './helpers.js'
 
 const manifest = JSON.parse(await readFile(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'))
 
-test('TK-33: engines.dsh pins the tested 0.3.0-rc.4 range', () => {
+test('TK-33: engines.dsh pins the tested 0.4.0-alpha.1 range', () => {
   assert.equal(typeof manifest.engines?.dsh, 'string')
-  assert.equal(manifest.engines.dsh, '>=0.3.0-rc.4 <0.4.0-0')
+  assert.equal(manifest.engines.dsh, '^0.4.0-alpha.1')
   /* The dsh peer is still declared for hosts that read peers instead of engines. */
   for (const name of [
     '@deepseek-ai/dsh',

@@ -131,11 +131,12 @@ test('the Host half mounts one exact route, a change bridge, and a compensation 
       assert.equal(typeof effect.disposer, 'function')
     }
     assert.equal(effects.some((effect) => effect.label === 'session-archive: plugin state close'), true)
-    /* The layout self-check names whether log removal can use a Host seam. */
+    /* The layout self-check names whether log removal can use the 0.4.0-alpha.1
+     * deletion reservation. */
     const logs = state.logs.filter(([level]) => level === 'info').map(([, message]) => message)
-    const layout = logs.find((message) => message.includes('sessionPersistence.delete'))
+    const layout = logs.find((message) => message.includes('sessionPersistence.reserveDeletion'))
     assert.equal(typeof layout, 'string')
-    const hasDeleteSeam = typeof mounted.ctx.sessionPersistence?.delete === 'function'
+    const hasDeleteSeam = typeof mounted.ctx.sessionPersistence?.reserveDeletion === 'function'
     assert.equal(layout.includes(hasDeleteSeam ? 'present' : 'absent'), true)
   } finally {
     for (const effect of mounted?.effects ?? []) effect.disposer()
@@ -204,6 +205,32 @@ test('the Host half refuses to mount on a Host that is missing a seam', async ()
       assert.equal(message.includes('not mounted'), true)
     }
   } finally {
+    await fx.destroyFixture(state)
+  }
+})
+
+test('the layout self-check reports the deletion reservation capability of the backend', async () => {
+  const state = await fx.createFixture()
+  const effects = []
+  try {
+    const base = fx.contextOf(state)
+    base.sessionPersistence.capabilities = () => ({ delete: true })
+    base.sessionPersistence.reserveDeletion = async () => ({ delete: async () => {}, release: async () => {} })
+    const ctx = {
+      ...base,
+      webServer: { register: () => () => {} },
+      effect: (callback) => { effects.push(callback()) },
+    }
+    apply(ctx)
+    const info = state.logs.filter(([level]) => level === 'info').map(([, message]) => message)
+    const layout = info.find((message) => message.includes('sessionPersistence.reserveDeletion'))
+    assert.equal(typeof layout, 'string')
+    assert.match(layout, /reserveDeletion present \(capabilities\.delete true\)/u)
+    assert.match(layout, /Host deletion reservation/u)
+  } finally {
+    for (const effect of effects) {
+      if (typeof effect === 'function') effect()
+    }
     await fx.destroyFixture(state)
   }
 })

@@ -1,10 +1,12 @@
 /**
- * Test fixtures: a temporary Harness home shaped like the DSH 0.3.0-rc.4
+ * Test fixtures: a temporary Harness home shaped like the DSH 0.4.0-alpha.1
  * layout (default JSONL persistence, plus the SQLite-shaped snapshot metadata
  * where a test asks for it), and a fake `ctx` whose every seam records what
  * the service did to it. The shapes mirror the installed Host sources:
- * `dsh-session-persistence-jsonl` / `-sqlite` `stat`/`list`, the rc.4
- * workspace registry batch/queue seams, and the Host activity waterfall.
+ * `dsh-session-persistence-jsonl` / `-sqlite` `stat`/`list`, the 0.4.0-alpha.1
+ * workspace registry (domain v3: each workspace names a default environment
+ * whose main directory replaces the removed `Workspace.path`), the batch/queue
+ * seams, and the Host activity waterfall.
  *
  * The fixture is the only place that knows the Host's on-disk shape, so a
  * change of layout is a change here and nowhere else. Storage domains are
@@ -133,7 +135,7 @@ export async function destroyFixture(state) {
   await rm(state.home, { recursive: true, force: true })
 }
 
-/** Register one workspace with the given id set and, optionally, its canonical path. */
+/** Register one workspace with the given id set and, optionally, its default environment's main directory. */
 export function addWorkspace(state, title, ids = [], path) {
   state.accounts.set(title, new Set(ids))
   if (typeof path === 'string') state.workspacePaths.set(title, path)
@@ -301,7 +303,7 @@ export function contextOf(state) {
         return [...state.accounts.entries()].map(([title, ids]) => ({
           id: title,
           title,
-          ...(state.workspacePaths.has(title) ? { path: state.workspacePaths.get(title) } : {}),
+          defaultEnvironmentId: `env:${title}`,
           get sessionIds() {
             return [...ids]
           },
@@ -311,6 +313,33 @@ export function contextOf(state) {
             ids.delete(id)
           },
         }))
+      },
+      /* Workspace domain v3: the directory lives on the default environment,
+       * not on the Workspace record (the old `Workspace.path` getter is gone). */
+      environments: {
+        mainDirectory(environmentId) {
+          const title = typeof environmentId === 'string' && environmentId.startsWith('env:')
+            ? environmentId.slice('env:'.length)
+            : ''
+          if (title === '' || !state.workspacePaths.has(title)) {
+            const error = new Error(`environment '${String(environmentId)}' is unknown`)
+            error.name = 'EnvironmentUnknownError'
+            throw error
+          }
+          return state.workspacePaths.get(title)
+        },
+        get(environmentId) {
+          const title = typeof environmentId === 'string' && environmentId.startsWith('env:')
+            ? environmentId.slice('env:'.length)
+            : ''
+          if (title === '' || !state.workspacePaths.has(title)) return undefined
+          return {
+            id: environmentId,
+            resources: [{ kind: 'dir', path: state.workspacePaths.get(title) }],
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          }
+        },
       },
       async archiveSession(id) {
         state.archiveSessionCalls += 1

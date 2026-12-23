@@ -4,7 +4,7 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 > 归档只是把会话从侧栏收起，日志仍在磁盘；删除会移除日志及其派生数据，且不可撤销。
 
-> **0.8.2 已发布（2026-12-20，npm `latest`）**：请安装 `@aixineiar/dsh-session-archive@0.8.2`（或 `@latest`）。0.8.2 将设置页控件恢复为 **DSH 原生 UI 组件优先**（`Button`、`SegmentedControl`、`Modal`、`Toast`、`Checkbox`、`Input`、`Tooltip`、`MenuItemButton` 与原生图标，并在 `dsh.client.external` 声明），宿主缺失模块或导出时回退到插件自供控件。0.8.1 为上一版文档准确性修正补丁，0.8.0 为更早发布、仍可用，建议升级到 0.8.2；`0.7.1` 是坏包（客户端模块 id 与包名不一致，设置页不挂载）并已 deprecated，`0.0.0-stage` 是早期占位版本、也已 deprecated。旧 GitHub `v0.7.0`/`v0.7.1` 标签与 Release 已删除，Git 引用/历史已重建（本地旧对象已清除）；**但 GitHub 服务端仍可能保留未引用的旧 commit 对象并可按完整 SHA 访问，普通 Git/API 无法物理清除，需 GitHub Support/平台保留策略**。npm 旧版本因当前 granular token/2FA 策略无法 unpublish，仍会出现在版本列表中，请勿安装；详见 [CHANGELOG](CHANGELOG.md) 与 [发布流程](docs/RELEASING.md)。
+> **0.9.0 本地发布准备（待发布）**：当前 npm `latest` 仍为 0.8.2（2026-12-20 发布，面向 DSH 0.3.0-rc.4）。0.9.0 已按 **DSH 0.4.0-alpha.1** 的真实 API 完成适配，并只在 0.4.0-alpha.1 上实测；`engines.dsh` 为 `^0.4.0-alpha.1`，不再声明 0.3.x。0.9.0 **尚未提交、打标签、推送或发布到 npm**，发布需另行授权。0.8.2 保留「DSH 原生 UI 组件优先」（`Button`、`SegmentedControl`、`Modal`、`Toast`、`Checkbox`、`Input`、`Tooltip`、`MenuItemButton` 与原生图标，宿主缺失时回退插件自供控件），0.8.1 为文档修正补丁，0.8.0 为更早发布；`0.7.1`（坏包）与 `0.0.0-stage` 已 deprecated。详见 [CHANGELOG](CHANGELOG.md)。
 
 ## 功能亮点
 
@@ -19,7 +19,7 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 ### 环境要求
 
-- DeepSeek Harness：`>=0.3.0-rc.4 <0.4.0-0`。本版本只在 DSH `0.3.0-rc.4` 上实测；更早的 alpha/rc 与未实测的 0.3.x 版本不在验证范围内，声明区间不等于逐版本验证。
+- DeepSeek Harness：`^0.4.0-alpha.1`。本版本只在 DSH `0.4.0-alpha.1`（安装版 `@deepseek-ai/dsh@0.4.0-alpha.1`、cordis `4.2.2-alpha.3`）上实测；0.3.x 与其它未实测的 0.4.x 预发布不在验证范围内，声明区间不等于逐版本验证。按已安装升级指南核对并迁移了 `workspace` 存储域 v3（`Workspace.path` 移除 → 默认环境主目录）、`SessionPersistence` 删除接缝（旧 `delete` 移除 → `capabilities()` + `reserveDeletion()`），并核对了 `schedule` v3、projection-cache v7 与客户端使用面。
 - Node.js：`>=22`（本地实测 Node 26.13.1；`.github/workflows/ci.yml` 配置了 Node 22/24/26 矩阵）。
 - 需要带设置页的 DSH Web / Desktop 宿主。插件依赖 `webServer`、`workspaceRegistry`、`sessionQuery`、`sessionPersistence`、`sessions` 等宿主服务；关键接缝缺失时会记录缺失列表并拒绝挂载，不会进入半功能状态。可选的私有接缝缺失时会告警并按回退路径降级（见「已知限制」）。
 - 持久层：只支持默认 JSONL 布局。官方可选 SQLite persistence 等非 JSONL 后端的删除/足迹会明确返回 `unsupported-backend`，不会误报为 0 字节或 `no-artifact`，也不会尝试删除。
@@ -28,9 +28,9 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 本仓库是一个 DSH 组合包（bundle），`package.json` 已声明 `dsh.bundle` 并随包提供 `cordis.patch.yml`；发布包已包含生成的 `client.js`，无需额外构建。
 
-> **安装状态**：npm `latest` 为 `0.8.2`（2026-12-20 发布）；`0.8.1` 为上一发布（文档修正补丁），`0.8.0` 为更早发布、仍可用，建议升级到 `0.8.2`。`0.7.1` 与 `0.0.0-stage` 已 deprecated 但仍留在 npm 版本列表（npm 当前凭据受 granular token/2FA 策略限制，无法 unpublish）；不要安装它们。
+> **安装状态**：npm `latest` 仍为 `0.8.2`（2026-12-20 发布，仅支持 DSH 0.3.x 的已发布版本）；**0.9.0 为本地发布准备（待发布），尚不在 npm 上**。使用 DSH 0.4.0-alpha.1 时，请从本仓库源码目录安装（见下），或等待维护者按发布流程另行授权发布 0.9.0。`0.7.1` 与 `0.0.0-stage` 已 deprecated，不要安装。
 
-**从 npm 安装（推荐）**：在 DSH 侧栏的 **插件（Plugins）** 页点 **添加插件（Add plugin）**，输入 `@aixineiar/dsh-session-archive@0.8.2`（或 `@latest`，当前指向 0.8.2），确认后安装。0.8.1 为上一发布、0.8.0 更早，仍可用但建议升级；不要安装 `0.7.1` 或 `0.0.0-stage`（两者已 deprecated）。或使用 DSH CLI（同样带版本）：
+**从 npm 安装（仅 DSH 0.3.x 的已发布版本）**：在 DSH 侧栏的 **插件（Plugins）** 页点 **添加插件（Add plugin）**，输入 `@aixineiar/dsh-session-archive@0.8.2`（或 `@latest`，当前指向 0.8.2）。0.8.2 的 `engines.dsh` 不接受 0.4.0-alpha.1，**不要**把它用于本页目标宿主。或使用 DSH CLI（同样带版本）：
 
 ```sh
 dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.2
@@ -38,7 +38,7 @@ dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.2
 
 安装成功后插件会加入当前 profile 的 `dsh.profile.bundles`。重新加载或重启 DSH，进入 **设置 → 会话归档** 即可看到页面。
 
-**从源码安装（当前可用，开发）**：克隆本仓库后，在 **添加插件** 中选择本仓库目录，或执行 `dsh plugin --profile <profile> add <本仓库路径>`。源码树已包含生成的 `client.js`；改动 `src/client/*` 后先运行 `npm run build:client` 与 `npm run verify`。
+**从源码安装（DSH 0.4.0-alpha.1 当前可用）**：克隆本仓库后，在 **添加插件** 中选择本仓库目录，或执行 `dsh plugin --profile <profile> add <本仓库路径>`（建议先按 DSH 升级指南在临时 profile 复验；本仓库的 `test/remediation-runtime-real-host.test.js` 会自建临时 `DSH_HOME` 与临时 profile，不接触实时 profile）。源码树已包含生成的 `client.js`；改动 `src/client/*` 后先运行 `npm run build:client` 与 `npm run verify`。
 
 ## 使用方式
 
@@ -56,7 +56,7 @@ dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.2
 | `allowRemotePeers` | `false` | 默认只接受回环对端的同源请求。设为 `true` **且** DSH 部署本身声明了非回环 authority（非回环 `--host` 绑定或 `--trusted-host`）时，才放宽对端限制，允许经反向代理或其它机器打开设置页；`Host` / `Origin` 匹配与写操作 token 校验仍然生效。 |
 | `captureAgentHandles` | `false` | 实验性。开启后捕获插件加载后创建或恢复的会话句柄；删除已捕获且空闲的驻留会话时，先调用宿主官方 disposer 释放再删除。它会包装宿主服务，卸载时还原；安装前已存在的会话仍走强制删除与收尾扫描。 |
 
-> **原生配置界面限制**：`Config` 是手写的 `~standard` 校验器（为了让宿主半保持零依赖，不引入 Schemastery），只在运行时校验两个布尔键。DSH 0.3.0-rc.4 的原生 config-schema 收集器只识别 Schemastery schema，因此这两个键**不会**出现在原生配置 UI 或配置导出中（会显示 unsupported）；请在 profile 配置层手工 patch `session-archive` 行的 `config`。
+> **原生配置界面限制**：`Config` 是手写的 `~standard` 校验器（为了让宿主半保持零依赖，不引入 Schemastery），只在运行时校验两个布尔键。DSH 0.4.0-alpha.1 的原生 config-schema 收集器仍只识别 Schemastery schema，因此这两个键**不会**出现在原生配置 UI 或配置导出中（会显示 unsupported）；请在 profile 配置层手工 patch `session-archive` 行的 `config`。
 
 ## 隐私与数据存储
 
@@ -75,9 +75,9 @@ dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.2
 - `captureAgentHandles` 是实验开关（默认关闭）；其它删除仍以「强制删除 + 收尾扫描」为准。
 - **只支持默认 JSONL 持久层**：官方可选 SQLite persistence 等非 JSONL 后端的删除与足迹明确返回 `unsupported-backend`，不会伪装成功或返回 0 字节；完整 SQLite 删除支持需要上游提供受支持的删除接缝。
 - **持久层列表不可读时 fail-closed**：`sessionPersistence.list()` 失败时，删除（含 `force`、dryRun、级联）、足迹、待删补偿、归档工作区以及列表/缓存/残留/孤儿/闲置等入口统一返回 `{ ok: false, error: 'storage-unreadable' }`，不会把读取失败当成空快照或“没有工件”：不删日志、不改归档/工作区记账、不 detach、不写待删队列、不报完成。读取恢复后按原有判定继续（SQLite 形状快照仍为 `unsupported-backend`，JSONL 正常）。
-- **宿主接缝依赖**：兼容范围下界为实测的 DSH 0.3.0-rc.4，部分依赖不是公开扩展契约（如 `workspaceRegistry.enqueueOperation`、`sessionPersistence.findLog`、直接 unlink/rmdir 日志、实验开关下的 `agents.create/resume` 包装）。插件对这些可选接缝做能力探测：缺失时回退到逐 id 串行、目录扫描证明缺失、不可用缓存重建、不做句柄捕获，并在宿主日志告警。升级 DSH 前请先在隔离 profile 复验。
+- **宿主接缝依赖**：兼容范围下界为实测的 DSH 0.4.0-alpha.1，部分依赖不是公开扩展契约（如 `workspaceRegistry.enqueueOperation`、`sessionPersistence.findLog`、`workspaceRegistry.environments.mainDirectory`、直接 unlink/rmdir 日志、实验开关下的 `agents.create/resume` 包装）。删除优先使用 0.4.0-alpha.1 的 `sessionPersistence.capabilities()` + `reserveDeletion()` 接缝（成功回读后记 `via: 'seam'`），后端不支持、预留被拒或删除失败时回落到自建删除流水线；其余可选接缝缺失时回退到逐 id 串行、目录扫描证明缺失、会话头 `cwd` 打开目录、不可用缓存重建、不做句柄捕获，并在宿主日志告警。升级 DSH 前请先在隔离 profile 复验。
 - **原生配置 UI 不展示两个配置键**：手写 `~standard` 的限制，见上文「配置」。
-- **原生 UI 组件依赖**：DSH 0.3.0-rc.4 的 `@deepseek-ai/dsh-client-ui-primitives` 是宿主内部模块，升级时可能变化。本项目按用户明确要求把它的 `Button`、`SegmentedControl`、`Modal`、`Toast`、`Checkbox`、`Input`、`Tooltip`、`MenuItemButton` 及图标作为设置页主控件，并在 `dsh.client.external` 中声明以便宿主先加载；该版本已实测。若宿主未提供模块或某个导出缺失，对应控件/图标独立回退到插件自带的同契约实现；升级 DSH 前请在隔离 profile 复验。
+- **原生 UI 组件依赖**：DSH 0.4.0-alpha.1 的 `@deepseek-ai/dsh-client-ui-primitives` 是宿主内部模块，升级时可能变化。本项目按用户明确要求把它的 `Button`、`SegmentedControl`、`Modal`、`Toast`、`Checkbox`、`Input`、`Tooltip`、`MenuItemButton` 及图标作为设置页主控件，并在 `dsh.client.external` 中声明以便宿主先加载；0.4.0-alpha.1 的导出已核实存在。若宿主未提供模块或某个导出缺失，对应控件/图标独立回退到插件自带的同契约实现；升级 DSH 前请在隔离 profile 复验。
 - **无完整 lint/类型检查工具链**：仓库不安装 ESLint/Prettier/TypeScript，不引入 devDependencies 或 lockfile；`scripts/check-format.mjs` 只覆盖格式、语法与 shebang/可执行位一致性，不能替代完整的 lint 或类型检查。
 
 ## 开发与发布
@@ -85,11 +85,11 @@ dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.2
 - `npm run verify`：`node --test`、`node scripts/build-client.mjs --check`、零依赖的 `scripts/check-format.mjs`（UTF-8 无 BOM、LF、文件末尾换行、非 Markdown 尾随空白、代码缩进空格、JSON 语法、`node --check`、shebang 与 Git 可执行位一致）。
 - 本地实测环境为 Node 26.13.1；`.github/workflows/ci.yml` 配置 Node 22/24/26 矩阵，运行记录见 GitHub Actions。
 - `npm run check:release`：`npm pack --ignore-scripts` 到系统临时目录并解包真实 tarball，校验文件 allowlist（不夹带 `.code-review/`、`.env*`、`tmp/`、`*.tgz`、测试等）、关键文件齐全、`package/client.js` 模块 id 等于包名且块包裹正确、CHANGELOG 最新标题与 `package.json` 版本一致；默认不写仓库、不联网、不发布。`scripts/check-*.mjs` 是仓库开发/发布门工具，不随用户 tarball 分发。
-- 真实宿主 / SQLite 冒烟测试（`test/remediation-runtime-real-host.test.js`、`test/remediation-runtime-sqlite.test.js`）默认**显式 skip**：CI 不预装 DSH，不能把 skip 当通过。需 opt-in 环境 `DSH_REAL_HOST_SMOKE=1`、`DSH_REAL_NODE=<运行 DSH CLI 的 Node/Electron 可执行文件>`、`DSH_REAL_CLI=<@deepseek-ai/dsh/lib/bin.js 路径>`（测试自建临时 `DSH_HOME`，忽略继承值，绝不使用真实 profile）。真实宿主 smoke 可用 `DSH_REAL_PLUGIN=<插件目录或已打包 tarball>` 指定被测物，用于验证本地产出的 tarball；启用后真实宿主会跑通隔离安装、真实 JSONL Session 的 archive → list → footprint → delete、真实 Web 认证，以及生成 client.js 的真实 transport 对真实 handler 的跨端链路（该环境四文件本地 14/14 通过）。
+- 真实宿主 / SQLite 冒烟测试（`test/remediation-runtime-real-host.test.js`、`test/remediation-runtime-sqlite.test.js`）默认**显式 skip**：CI 不预装 DSH，不能把 skip 当通过。需 opt-in 环境 `DSH_REAL_HOST_SMOKE=1`、`DSH_REAL_NODE=<运行 DSH CLI 的 Node/Electron 可执行文件>`、`DSH_REAL_CLI=<@deepseek-ai/dsh/lib/bin.js 路径>`（测试自建临时 `DSH_HOME`，忽略继承值，绝不使用真实 profile）。真实宿主 smoke 可用 `DSH_REAL_PLUGIN=<插件目录或已打包 tarball>` 指定被测物，用于验证本地产出的 tarball；启用后针对 DSH 0.4.0-alpha.1 会跑通隔离安装、真实 JSONL Session 与真实 v3 `workspace.json` 工作区、真实 Web 认证、archive → list → unarchive → list → archiveWorkspace → openDir（环境主目录）→ footprint → delete dry-run → delete（`via: 'seam'`，工作区记账释放）。
 - 测试包含 realtime 订阅上限/背压/回读预算、cache-rebuild 失败分支、标题与列表调用计数及 300 会话规模、批量归档与精确 detach 的调用计数回归；以实际 `node --test` 输出为准，不把旧计数当现行基线。
 - 浏览器端覆盖率：`node --test test/remediation-client-coverage.test.js` 用 Node 内置 `NODE_V8_COVERAGE` 分别报告 Node 主机侧与 vm 内执行的 `client.js`（本机自测 85.7% 行 1798/2098、254/300 函数；数值随测试变化，不代表全仓覆盖率）；设置 `DSH_CLIENT_COVERAGE_OUT=tmp/client-coverage.md` 可另存报告。测试另含 800 会话客户端预算（首批 50 行、加载更多 100 行、详情只发 1 次 footprint/0 次 list）。
 - 结构现状：服务层 `createService` 已拆为薄门面加 `lib/archive-core.js` / `archive-listing.js` / `archive-maintenance.js` / `archive-delete.js` / `archive-compensation.js` 五个模块；客户端 `ArchiveSection` 已抽出 hooks、对话框子组件与纯 helpers（约 587 行），剩余 action controllers 是已知残余债（本轮接受不强拆）。
-- 发布步骤、Trusted Publishing 配置与旧版本弃用/清理记录见 [docs/RELEASING.md](docs/RELEASING.md)。**0.8.2 已发布（2026-12-20，npm latest）；0.8.1 为上一发布，0.8.0 为更早发布，仍可用但建议升级**；npm 上保留的 `0.7.1` / `0.0.0-stage` 已 deprecated（无法由当前凭据 unpublish），请使用 0.8.2。
+- 发布步骤、Trusted Publishing 配置与旧版本弃用/清理记录见 [docs/RELEASING.md](docs/RELEASING.md)。**npm `latest` 仍为 0.8.2（2026-12-20 发布）；0.9.0 为本地发布准备（待发布），尚未提交、打标签、推送或发布**；npm 上保留的 `0.7.1` / `0.0.0-stage` 已 deprecated（无法由当前凭据 unpublish）。
 
 ## 许可
 

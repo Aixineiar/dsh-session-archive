@@ -8,15 +8,16 @@
  *
  * - archive / unarchive go through `ctx.workspaceRegistry`, the durable owner of
  *   the registry-global archive set, so the sidebar's follow stream updates.
- * - delete has no shipped seam (`dsh-session-persistence` documents "nothing
- *   deletes session files"), so this plugin removes the footprint itself — log
- *   generations, the projection-cache record, workspace accounting and the
- *   archive entry — and only reports success after re-reading the persistence
- *   layer. A Session that is still resident in this process cannot be released
- *   (the disposer belongs to the fiber that created it), so a forced request
- *   removes what exists, keeps the request as a sweep, and the compensation pass
- *   removes a log the resident writer brings back; an unforced one is queued
- *   until the Session is released.
+ * - delete uses the Host's `sessionPersistence.reserveDeletion` seam when the
+ *   backend reports `capabilities().delete` and the Session is not write-owned,
+ *   and otherwise removes the footprint itself — log generations, the
+ *   projection-cache record, workspace accounting and the archive entry — only
+ *   reporting success after re-reading the persistence layer. A Session that is
+ *   still resident in this process cannot be released by the Host seam (the
+ *   disposer belongs to the fiber that created it), so a forced request removes
+ *   what exists, keeps the request as a sweep, and the compensation pass removes
+ *   a log the resident writer brings back; an unforced one is queued until the
+ *   Session is released.
  *
  * Two change sources feed the live channel: this plugin's own writes (the route
  * publishes after each one) and the durable storage domain, whose
@@ -105,6 +106,12 @@ function missingOptionalSeams(ctx) {
     /* Private JSONL method: without it physical absence falls back to scanning
      * the known project directories under the home. */
     ['sessionPersistence.findLog', () => typeof serviceOf(ctx, 'sessionPersistence')?.findLog === 'function'],
+    /* Deletion reservation: without it (or when the backend reports
+     * capabilities().delete === false) the self-built removal pipeline runs. */
+    ['sessionPersistence.reserveDeletion', () => typeof ctx.sessionPersistence?.reserveDeletion === 'function'],
+    /* Default-environment directory: without it the folder opener falls back to
+     * the Session header's cwd. */
+    ['workspaceRegistry.environments.mainDirectory', () => typeof ctx.workspaceRegistry?.environments?.mainDirectory === 'function'],
     /* Projection-cache rebuild reads/writes through these two services; without
      * them diagnosis still works but a rebuild is reported unavailable. */
     ['sessionProjectionCache.checkpointRowsForHeader', () => typeof serviceOf(ctx, 'sessionProjectionCache')?.checkpointRowsForHeader === 'function'],
@@ -134,19 +141,28 @@ function missingOptionalSeams(ctx) {
  * @param ctx - Host plugin context.
  */
 function reportLayout(ctx) {
-  let hasDeleteSeam = false
+  let present = false
+  let supported = false
   try {
-    hasDeleteSeam = typeof ctx.sessionPersistence?.delete === 'function'
+    present = typeof ctx.sessionPersistence?.reserveDeletion === 'function'
+    if (present) {
+      const capabilities = typeof ctx.sessionPersistence.capabilities === 'function'
+        ? ctx.sessionPersistence.capabilities()
+        : undefined
+      supported = capabilities === undefined || capabilities?.delete === true
+    }
   } catch {
-    hasDeleteSeam = false
+    supported = false
   }
   try {
     ctx.logger?.info?.(
       'session-archive: layout check — '
-      + `sessionPersistence.delete ${hasDeleteSeam ? 'present' : 'absent'}; `
-      + (hasDeleteSeam
-        ? 'log removal uses the Host seam and falls back to the self-built flow on failure.'
-        : 'log removal is self-built (the Host offers no delete seam for session logs).'),
+      + `sessionPersistence.reserveDeletion ${present ? 'present' : 'absent'}`
+      + (present ? ` (capabilities.delete ${supported ? 'true' : 'false'})` : '')
+      + '; '
+      + (present && supported
+        ? 'log removal uses the Host deletion reservation and falls back to the self-built flow on failure.'
+        : 'log removal is self-built (the Host offers no supported delete reservation).'),
     )
   } catch {
     /* logging is best-effort */
@@ -229,7 +245,7 @@ function reportRoutePolicy(ctx, policy) {
  *   Session it captured. It monkey-patches a Host service; every patch is restored
  *   on unload, and Sessions created before the install keep the force path.
  *
- * Compatibility note (DSH 0.3.0-rc.4 `dsh-app-boot/src/config-schema/native.ts`):
+ * Compatibility note (DSH 0.4.0-alpha.1 `dsh-app-boot/src/config-schema/native.ts`):
  * the native config-schema collector only inspects Schemastery objects (it
  * checks for the `Symbol.for('schemastery')` marker). This hand-written
  * `~standard` schema is accepted by Cordis for runtime validation but is
@@ -270,7 +286,7 @@ export function apply(ctx, config = {}) {
   if (missing.length > 0) {
     ctx.logger?.error?.(
       `session-archive: not mounted — this dsh build is missing ${missing.join(', ')}. `
-      + 'This release is verified against DSH 0.3.0-rc.4; check the Host version before enabling it.',
+      + 'This release is verified against DSH 0.4.0-alpha.1; check the Host version before enabling it.',
     )
     return
   }
@@ -354,7 +370,7 @@ export function apply(ctx, config = {}) {
       path: ROUTE_PATH,
       /* Explicit in addition to the Host's default: this route must only be
        * reachable behind the Host's authenticated-peer fence. The plugin's own
-       * token still guards every POST. DSH 0.3.0-rc.4 accepts this field
+       * token still guards every POST. DSH 0.4.0-alpha.1 accepts this field
        * (`dsh-host-webserver/src/index.ts` WebRoute.auth). */
       auth: 'required',
       handler: createArchiveHandler({

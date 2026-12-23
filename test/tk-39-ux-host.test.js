@@ -46,12 +46,17 @@ test('TK-39: openDir resolves the workspace directory from the Host facts alone'
     const { join } = await import('node:path')
     const wsDir = join(state.home, 'workspace')
     await mkdir(wsDir, { recursive: true })
-    /* The registry's canonical path wins over the header cwd, exactly as the
-     * shell's own workspace accounting names the folder. */
+    /* The workspace's default environment main directory wins over the header
+     * cwd, exactly as the shell's own workspace accounting names the folder.
+     * Workspace domain v3 removed `Workspace.path`; the directory lives on the
+     * environment the workspace names. */
     fx.addWorkspace(state, 'W1', ['session-a'], wsDir)
     await fx.addSession(state, 'session-a', { archived: true, cwd: join(state.home, 'not-the-workspace') })
     const service = createService({ homeDir: state.home })
     const ctx = fx.contextOf(state)
+    const listed = ctx.workspaceRegistry.list()
+    assert.equal('path' in listed[0], false, 'the v3 Workspace entity no longer exposes path')
+    assert.equal(listed[0].defaultEnvironmentId, 'env:W1')
     assert.deepEqual(await service.openDir(ctx, 'session-a'), { ok: true, path: wsDir })
     /* No owning workspace: the Session header's cwd is the fallback, and it must
      * be a real directory — the same fact the native open-in-app menu launches. */
@@ -59,6 +64,11 @@ test('TK-39: openDir resolves the workspace directory from the Host facts alone'
     await mkdir(cwdDir, { recursive: true })
     await fx.addSession(state, 'session-b', { archived: true, cwd: cwdDir })
     assert.deepEqual(await service.openDir(ctx, 'session-b'), { ok: true, path: cwdDir })
+    /* An owner whose environment cannot be read falls back to the header cwd
+     * instead of failing the whole lookup. */
+    fx.addWorkspace(state, 'W2', ['session-env-missing'])
+    await fx.addSession(state, 'session-env-missing', { archived: true, cwd: cwdDir })
+    assert.deepEqual(await service.openDir(ctx, 'session-env-missing'), { ok: true, path: cwdDir })
     /* A ghost has no workspace directory to open. */
     assert.deepEqual(await service.openDir(ctx, 'ghost'), { ok: false, error: 'no-workspace' })
   } finally {

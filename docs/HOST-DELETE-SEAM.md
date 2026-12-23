@@ -3,7 +3,7 @@
 **状态**：提案（TK-27）｜**面向**：`@deepseek-ai/dsh-session-persistence` / `-jsonl`｜**来源**：
 [`DESIGN-0.3.0.md`](DESIGN-0.3.0.md) 的删除流水线与 `dsh-session-archive` 0.3.0 的实测行为
 
-> **历史提案提示（0.8.0/0.8.1 发布时补注；0.8.2 发布时更新）**：本提案写于 0.2.2-rc.3 / 0.3.0 时期，是对上游接缝的长期建议，不是 0.8.2 的兼容性声明。0.8.2 的现行能力、宿主版本区间（实测下界 DSH 0.3.0-rc.4）与删除范围（含投影缓存 `.json.bak.*` 备份、计划任务失败披露等）以 [README](../README.md)、[CHANGELOG](../CHANGELOG.md) 与源码/测试为准。
+> **历史提案提示（0.8.0/0.8.1 发布时补注；0.8.2 发布时更新；0.9.0 适配 DSH 0.4.0-alpha.1 时更新）**：本提案写于 0.2.2-rc.3 / 0.3.0 时期，是对上游接缝的长期建议。**DSH 0.4.0-alpha.1 已提供权威删除接缝，但签名是 `capabilities(): { delete }` + `reserveDeletion(id): Promise<SessionDeletionReservation>`（`delete()` / `release()`），不是本文 §2 最初设想的 `delete(id)`。** 0.9.0 已迁移到该真实接缝（见 §3）；现行能力、宿主版本区间（实测下界 DSH 0.4.0-alpha.1）与删除范围（含投影缓存 `.json.bak.*` 备份、计划任务失败披露等）以 [README](../README.md)、[CHANGELOG](../CHANGELOG.md)、源码/测试为准。
 
 ## 1. 现状（已核实）
 
@@ -56,15 +56,21 @@ interface DeleteResult {
 | 并发：与 `flush` 串行；对正在写的会话返回明确错误而不是半删 | 现在的插件用"驻留判定"绕开这一点，宿主有更好的信息 |
 | 与 `delete` 同时提供一次 `sessionPersistence/deleted` 事件 | 让侧栏、调度、检索索引不必轮询 |
 
-## 3. 插件侧的降级路径（已经实现）
+## 3. 插件侧的现状（0.9.0 / DSH 0.4.0-alpha.1）
 
-`lib/archive-service.js` 的 `deleteSeamOf(ctx)` 会在每次删除时探测该接缝：
+DSH 0.4.0-alpha.1 的 `SessionPersistence` 已把删除能力定为：
 
-- **有接缝**：`await ctx.sessionPersistence.delete(id)`，成功后只做 `stat` 回读证明，不再碰目录；
-- **接缝抛错**：写一条 warn，回落到自建流水线（不放弃这次删除）；
-- **无接缝**（0.2.x 现状）：完全自建，行为与 0.3.0 文档一致。
+- `capabilities(): { delete: boolean }`——随包的 JSONL 后端报告 `delete: true`，SQLite 后端报告 `delete: false`；
+- `reserveDeletion(id, options?): Promise<SessionDeletionReservation>`——取得写入预留（跨进程写锁）；返回对象带 `delete(): Promise<void>` 与 `release(): Promise<void>`。写者持有该 Session 时预留会以 `SessionAlreadyOwnedError` 拒绝。
 
-所以接缝一旦落地，本插件不需要改协议就能切过去；`deleted[].via` 会从 `plugin` 变成 `seam`，页面与测试都据此可观测。
+`lib/archive-delete.js` 的 `deleteSeamOf(ctx)` 会在每次删除时探测该接缝：
+
+- **有接缝且受支持**（`reserveDeletion` 存在且 `capabilities().delete === true`）：`reserveDeletion(id)` → `reservation.delete()`，随后仍以 `stat` 与物理目录扫描回读证明；日志确已消失才报告 `deleted[].via = 'seam'`，否则告警并回落自建流水线；
+- **`delete()` 抛错**：先 `release()` 释放预留（避免留下锁），写一条 warn，再回落到自建流水线（不放弃这次删除）；
+- **预留被拒（如驻留写者）或后端报告 `delete: false`**：不调用 `delete()`，写一条 warn 并回落自建流水线；
+- **完全无接缝**：完全自建，行为与 0.3.0 文档一致。
+
+页面与测试据 `deleted[].via`（`seam` / `plugin`）观测实际走了哪条路径；挂载时的布局自检会记录 `sessionPersistence.reserveDeletion present/absent (capabilities.delete true/false)`。
 
 ## 4. 明确不属于该接缝的四件事
 
