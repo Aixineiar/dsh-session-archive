@@ -44,15 +44,18 @@ test('remediation release: package metadata is aligned with the verified host ra
   assert.match(manifest.scripts.verify, /check-format/)
 })
 
-test('remediation release: CHANGELOG records 0.9.0 (unpublished) and the 0.8.x history', () => {
+test('remediation release: CHANGELOG records 0.9.0 (released) and the 0.8.x history', () => {
   const info = checkChangelogVersion(manifest.version, changelog)
   assert.equal(info.latest, '0.9.0')
   const section090 = changelog.slice(changelog.indexOf('## 0.9.0'), changelog.indexOf('## 0.8.2'))
-  assert.match(section090, /本地发布准备（待发布）|local release preparation \(unpublished\)/i)
+  assert.match(section090, /发布日期 \/ Released:\*\* 2026-12-24/)
+  assert.doesNotMatch(section090, /本地发布准备（待发布）|local release preparation \(unpublished\)/i)
   assert.match(section090, /0\.4\.0-alpha\.1/)
   assert.match(section090, /reserveDeletion/)
   assert.match(section090, /environments\.mainDirectory/)
-  assert.match(section090, /未提交、打标签、推送或发布到 npm|尚未提交/)
+  assert.match(section090, /OIDC Trusted Publisher/)
+  assert.match(section090, /dist\.attestations/)
+  assert.match(section090, /51398239403/)
   assert.ok(info.versions.includes('0.8.2'), 'the previous 0.8.2 release must keep its section')
   const section082 = changelog.slice(changelog.indexOf('## 0.8.2'), changelog.indexOf('## 0.8.1'))
   assert.match(section082, /Released:\*\* 2026-12-20/)

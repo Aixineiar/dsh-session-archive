@@ -5,7 +5,9 @@ This file records released changes. Each fix has a regression test in the existi
 
 ## 0.9.0
 
-**状态：本地发布准备（待发布） / Status: local release preparation (unpublished).** 0.9.0 尚未提交、打标签、推送或发布到 npm；npm `latest` 仍为 0.8.2。本节只记录已落到工作树并按 DSH 0.4.0-alpha.1 实测的适配；发布仍需另行授权。
+**发布日期 / Released:** 2026-12-24。**适配 DSH 0.4.0-alpha.1。** 0.9.0 为当前 `latest`；0.8.2 为上一发布（面向 DSH 0.3.x，仍可用，但 DSH 0.4.0-alpha.1 需使用 0.9.0）。本版本由发布提交 `8b2d91a`（annotated tag `v0.9.0`）通过 GitHub Actions 官方 OIDC Trusted Publisher 发布（publish run：https://github.com/Aixineiar/dsh-session-archive/actions/runs/51398239403），带 npm provenance/attestations：npm publish attestation v0.1 与 SLSA provenance v1，`dist.attestations` 见 https://registry.npmjs.org/-/npm/v1/attestations/@aixineiar%2fdsh-session-archive@0.9.0 。GitHub Release `v0.9.0` 的 tarball 与 npm 发布物同源（从 npm `dist.tarball` 下载并核对 `dist.integrity` `sha512-/kejCDLOgReoPxlO8rgJnhwPYBwlQ2rlIXy8FgpcZ8jP13sqV1TgZ810YbL6k+0cMPHJQs2KKK3c0EHYslwvAw==`，sha256 `412791c01343c5c767baa82494bc394bbc1b8dd9720a3a7f9496de7f7207c4d9`）。
+
+**Released:** 2026-12-24. **Adapted to DSH 0.4.0-alpha.1.** 0.9.0 is the current `latest`; 0.8.2 is the previous release (for DSH 0.3.x; still usable, but DSH 0.4.0-alpha.1 requires 0.9.0). This version was published from release commit `8b2d91a` (annotated tag `v0.9.0`) through GitHub Actions official OIDC Trusted Publishing (publish run: https://github.com/Aixineiar/dsh-session-archive/actions/runs/51398239403) with npm provenance/attestations: npm publish attestation v0.1 and SLSA provenance v1; `dist.attestations` at https://registry.npmjs.org/-/npm/v1/attestations/@aixineiar%2fdsh-session-archive@0.9.0. The GitHub Release `v0.9.0` tarball is the same artifact published to npm (fetched from npm `dist.tarball` and verified against `dist.integrity` `sha512-/kejCDLOgReoPxlO8rgJnhwPYBwlQ2rlIXy8FgpcZ8jP13sqV1TgZ810YbL6k+0cMPHJQs2KKK3c0EHYslwvAw==`; sha256 `412791c01343c5c767baa82494bc394bbc1b8dd9720a3a7f9496de7f7207c4d9`).
 
 ### 适配 / Compatibility
 

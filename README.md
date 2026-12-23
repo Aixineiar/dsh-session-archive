@@ -4,7 +4,7 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 > 归档只是把会话从侧栏收起，日志仍在磁盘；删除会移除日志及其派生数据，且不可撤销。
 
-> **0.9.0 本地发布准备（待发布）**：当前 npm `latest` 仍为 0.8.2（2026-12-20 发布，面向 DSH 0.3.0-rc.4）。0.9.0 已按 **DSH 0.4.0-alpha.1** 的真实 API 完成适配，并只在 0.4.0-alpha.1 上实测；`engines.dsh` 为 `^0.4.0-alpha.1`，不再声明 0.3.x。0.9.0 **尚未提交、打标签、推送或发布到 npm**，发布需另行授权。0.8.2 保留「DSH 原生 UI 组件优先」（`Button`、`SegmentedControl`、`Modal`、`Toast`、`Checkbox`、`Input`、`Tooltip`、`MenuItemButton` 与原生图标，宿主缺失时回退插件自供控件），0.8.1 为文档修正补丁，0.8.0 为更早发布；`0.7.1`（坏包）与 `0.0.0-stage` 已 deprecated。详见 [CHANGELOG](CHANGELOG.md)。
+> **0.9.0 已发布（2026-12-24，npm `latest`）**：请安装 `@aixineiar/dsh-session-archive@0.9.0`（或 `@latest`）。0.9.0 已按 **DSH 0.4.0-alpha.1** 的真实 API 完成适配，并只在 0.4.0-alpha.1 上实测；`engines.dsh` 为 `^0.4.0-alpha.1`，不再声明 0.3.x。0.9.0 通过 GitHub Actions 官方 OIDC Trusted Publisher 发布，带 npm provenance/attestations（publish run：https://github.com/Aixineiar/dsh-session-archive/actions/runs/51398239403 ；GitHub Release：https://github.com/Aixineiar/dsh-session-archive/releases/tag/v0.9.0）。0.8.2（2026-12-20 发布，面向 DSH 0.3.x）为上一发布，保留「DSH 原生 UI 组件优先」（`Button`、`SegmentedControl`、`Modal`、`Toast`、`Checkbox`、`Input`、`Tooltip`、`MenuItemButton` 与原生图标，宿主缺失时回退插件自供控件）；0.8.1 为文档修正补丁，0.8.0 为更早发布；`0.7.1`（坏包）与 `0.0.0-stage` 已 deprecated。详见 [CHANGELOG](CHANGELOG.md)。
 
 ## 功能亮点
 
@@ -28,17 +28,17 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 本仓库是一个 DSH 组合包（bundle），`package.json` 已声明 `dsh.bundle` 并随包提供 `cordis.patch.yml`；发布包已包含生成的 `client.js`，无需额外构建。
 
-> **安装状态**：npm `latest` 仍为 `0.8.2`（2026-12-20 发布，仅支持 DSH 0.3.x 的已发布版本）；**0.9.0 为本地发布准备（待发布），尚不在 npm 上**。使用 DSH 0.4.0-alpha.1 时，请从本仓库源码目录安装（见下），或等待维护者按发布流程另行授权发布 0.9.0。`0.7.1` 与 `0.0.0-stage` 已 deprecated，不要安装。
+> **安装状态**：npm `latest` 为 `0.9.0`（2026-12-24 发布，面向 DSH 0.4.0-alpha.1，带 OIDC provenance/attestations）；`0.8.2` 为上一发布（2026-12-20 发布，仅支持 DSH 0.3.x）。使用 DSH 0.4.0-alpha.1 时请安装 `0.9.0`；`0.7.1` 与 `0.0.0-stage` 已 deprecated，不要安装。
 
-**从 npm 安装（仅 DSH 0.3.x 的已发布版本）**：在 DSH 侧栏的 **插件（Plugins）** 页点 **添加插件（Add plugin）**，输入 `@aixineiar/dsh-session-archive@0.8.2`（或 `@latest`，当前指向 0.8.2）。0.8.2 的 `engines.dsh` 不接受 0.4.0-alpha.1，**不要**把它用于本页目标宿主。或使用 DSH CLI（同样带版本）：
+**从 npm 安装（DSH 0.4.0-alpha.1）**：在 DSH 侧栏的 **插件（Plugins）** 页点 **添加插件（Add plugin）**，输入 `@aixineiar/dsh-session-archive@0.9.0`（或 `@latest`，当前指向 0.9.0）。0.8.2 的 `engines.dsh` 不接受 0.4.0-alpha.1，**不要**把它用于 DSH 0.4.0-alpha.1。或使用 DSH CLI（同样带版本）：
 
 ```sh
-dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.2
+dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.9.0
 ```
 
 安装成功后插件会加入当前 profile 的 `dsh.profile.bundles`。重新加载或重启 DSH，进入 **设置 → 会话归档** 即可看到页面。
 
-**从源码安装（DSH 0.4.0-alpha.1 当前可用）**：克隆本仓库后，在 **添加插件** 中选择本仓库目录，或执行 `dsh plugin --profile <profile> add <本仓库路径>`（建议先按 DSH 升级指南在临时 profile 复验；本仓库的 `test/remediation-runtime-real-host.test.js` 会自建临时 `DSH_HOME` 与临时 profile，不接触实时 profile）。源码树已包含生成的 `client.js`；改动 `src/client/*` 后先运行 `npm run build:client` 与 `npm run verify`。
+**从源码安装（开发）**：克隆本仓库后，在 **添加插件** 中选择本仓库目录，或执行 `dsh plugin --profile <profile> add <本仓库路径>`（建议先按 DSH 升级指南在临时 profile 复验；本仓库的 `test/remediation-runtime-real-host.test.js` 会自建临时 `DSH_HOME` 与临时 profile，不接触实时 profile）。源码树已包含生成的 `client.js`；改动 `src/client/*` 后先运行 `npm run build:client` 与 `npm run verify`。
 
 ## 使用方式
 
@@ -89,7 +89,7 @@ dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.8.2
 - 测试包含 realtime 订阅上限/背压/回读预算、cache-rebuild 失败分支、标题与列表调用计数及 300 会话规模、批量归档与精确 detach 的调用计数回归；以实际 `node --test` 输出为准，不把旧计数当现行基线。
 - 浏览器端覆盖率：`node --test test/remediation-client-coverage.test.js` 用 Node 内置 `NODE_V8_COVERAGE` 分别报告 Node 主机侧与 vm 内执行的 `client.js`（本机自测 85.7% 行 1798/2098、254/300 函数；数值随测试变化，不代表全仓覆盖率）；设置 `DSH_CLIENT_COVERAGE_OUT=tmp/client-coverage.md` 可另存报告。测试另含 800 会话客户端预算（首批 50 行、加载更多 100 行、详情只发 1 次 footprint/0 次 list）。
 - 结构现状：服务层 `createService` 已拆为薄门面加 `lib/archive-core.js` / `archive-listing.js` / `archive-maintenance.js` / `archive-delete.js` / `archive-compensation.js` 五个模块；客户端 `ArchiveSection` 已抽出 hooks、对话框子组件与纯 helpers（约 587 行），剩余 action controllers 是已知残余债（本轮接受不强拆）。
-- 发布步骤、Trusted Publishing 配置与旧版本弃用/清理记录见 [docs/RELEASING.md](docs/RELEASING.md)。**npm `latest` 仍为 0.8.2（2026-12-20 发布）；0.9.0 为本地发布准备（待发布），尚未提交、打标签、推送或发布**；npm 上保留的 `0.7.1` / `0.0.0-stage` 已 deprecated（无法由当前凭据 unpublish）。
+- 发布步骤、Trusted Publishing 配置与旧版本弃用/清理记录见 [docs/RELEASING.md](docs/RELEASING.md)。**npm `latest` 为 0.9.0（2026-12-24 发布，OIDC + provenance）；0.8.2 为上一发布（2026-12-20 发布，仅支持 DSH 0.3.x）**；npm 上保留的 `0.7.1` / `0.0.0-stage` 已 deprecated（无法由当前凭据 unpublish）。
 
 ## 许可
 
