@@ -2403,3 +2403,78 @@ test('ST-14: the row-menu preview counts an array keptChildren and keeps the num
   const again = await page.render(overlay.component, { t: zhReader, ...read })
   assert.equal(texts(again).join('\n').includes(zhReader('deleteChildrenKept', { n: 2 })), true, texts(again).join('\n'))
 })
+
+async function readPageNotice(page) {
+  const noticeEntry = page.slots.find((entry) => entry.spec.name === 'shell.overlay' && entry.spec.inject().hooks.notice !== undefined)
+  const noticeStore = noticeEntry.spec.inject().hooks.notice
+  const toast = await page.render(noticeEntry.component, {
+    useNotice: (selector) => selector(noticeStore.getSnapshot()),
+  })
+  return texts(toast).join('')
+}
+
+test('row delete previews serially and surfaces a busy refusal from either branch instead of nothing-to-delete', async () => {
+  const row = sampleRow('session-race', { archived: false, canDelete: true })
+  const planned = [{
+    id: 'session-race', kind: 'stored', bytes: 319, files: [{ name: 'a', bytes: 319 }], derived: [],
+    unknown: [], taken: null, schedule: [], resident: true, children: [], cascadeChildren: [],
+  }]
+  let activePreview = 0
+  let maxActivePreview = 0
+  const route = scriptedRoute(async (body) => {
+    if (body.op === 'delete' && body.dryRun === true) {
+      activePreview += 1
+      maxActivePreview = Math.max(maxActivePreview, activePreview)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      activePreview -= 1
+      /* Reproduce the trace shape: cascade:true planned, cascade:false busy. */
+      if (body.cascade === true) return { ok: true, planned, deferred: [], failed: [] }
+      return { ok: true, planned: [], deferred: [], failed: [{ id: 'session-race', error: 'busy' }] }
+    }
+    return listPayload({ active: [row] })
+  })
+  const page = mountLive(route.fetch, { t: zhReader })
+  const first = await page.mount()
+  const buttons = collect(first, (entry) => entry.type === 'button' && texts(entry).includes(zhReader('delete')))
+  assert.equal(buttons.length, 1)
+  buttons[0].props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  await page.flush()
+
+  assert.equal(maxActivePreview, 1, 'the two cascade previews must not overlap')
+  assert.equal(route.calls.filter((body) => body.op === 'delete' && body.dryRun === true).length, 2)
+  assert.equal(route.calls.some((body) => body.op === 'delete' && body.dryRun !== true), false)
+  const notice = await readPageNotice(page)
+  assert.equal(notice.includes(zhReader('actionFailed', { reason: zhReader('reasonBusy') })), true, notice)
+  assert.equal(notice.includes(zhReader('reasonNothingToDelete')), false, notice)
+})
+
+test('row delete never masks non-preview responses or deferred-only outcomes as nothing-to-delete', async () => {
+  for (const answer of [
+    { ok: true, deleted: [], failed: [], deferred: [{ id: 'session-x', reason: 'resident' }] },
+    { ok: true, planned: [], failed: [], deferred: [{ id: 'session-x', reason: 'resident' }] },
+  ]) {
+    const row = sampleRow('session-x', { archived: false, canDelete: true })
+    const route = scriptedRoute((body) => body.op === 'delete' && body.dryRun === true ? answer : listPayload({ active: [row] }))
+    const page = mountLive(route.fetch, { t: zhReader })
+    const first = await page.mount()
+    collect(first, (entry) => entry.type === 'button' && texts(entry).includes(zhReader('delete')))[0].props.onClick()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await page.flush()
+    const notice = await readPageNotice(page)
+    assert.equal(notice.includes(zhReader('reasonNothingToDelete')), false, notice)
+    const expected = Array.isArray(answer.planned) ? zhReader('reasonRunning') : zhReader('reasonInternal')
+    assert.equal(notice.includes(expected), true, notice)
+  }
+})
+
+test('rows label side conversations, missing side parents and blank sessions', async () => {
+  const sideOrphan = sampleRow('s-orphan', { origin: 'side', parentMissing: true, blank: true, canDelete: true })
+  const sideLiveParent = sampleRow('s-parented', { origin: 'side', parentMissing: false, blank: false, canDelete: true })
+  const route = scriptedRoute(() => listPayload({ active: [sideOrphan, sideLiveParent] }))
+  const page = mountLive(route.fetch, { t: zhReader })
+  const shown = texts(await page.mount())
+  assert.equal(shown.includes(zhReader('sideOrphanBadge')), true, shown)
+  assert.equal(shown.includes(zhReader('blankBadge')), true, shown)
+  assert.equal(shown.includes(zhReader('sideBadge')), true, shown)
+})

@@ -265,25 +265,34 @@ function ArchiveSection(props) {
     if (ids.length === 0 || busy.current !== null) return
     busy.current = 'delete'
     try {
-      /* Forced, READ-ONLY preview of BOTH cascade states. The Host expands the
-       * same id list with the same rules the real delete uses (subagents always
-       * follow their parent; an archived ordinary child only with cascade), so
-       * the two planned sets — not footprint.children — are the truth the dialog
-       * quotes. Toggling the box switches between these two same-source views:
-       * ordinary children AND their subagent descendants leave the totals when
-       * the cascade is off. Both reads must succeed before a dialog appears; a
-       * failed preview never falls back to an unchecked confirmation. */
-      const [withChildren, withoutChildren] = await Promise.all([
-        callApi({ op: 'delete', ids, dryRun: true, cascade: true, force: true }),
-        callApi({ op: 'delete', ids, dryRun: true, cascade: false, force: true }),
-      ])
+      /* Forced, READ-ONLY preview of BOTH cascade states, run SERIALLY (two
+       * parallel previews of one id used to collide and return `busy` on one
+       * branch). The Host expands the same id list with the same rules the real
+       * delete uses (subagents always follow their parent; an archived ordinary
+       * child only with cascade), so the two planned sets — not
+       * footprint.children — are the truth the dialog quotes. Toggling the box
+       * switches between these two same-source views. Both reads must succeed
+       * before a dialog appears; a failed preview never falls back to an
+       * unchecked confirmation. */
+      const withChildren = await callApi({ op: 'delete', ids, dryRun: true, cascade: true, force: true })
+      const withoutChildren = await callApi({ op: 'delete', ids, dryRun: true, cascade: false, force: true })
       const toItems = (payload) => (Array.isArray(payload?.planned) ? payload.planned : []).map(previewItemOf)
       const onItems = toItems(withChildren)
       const offItems = toItems(withoutChildren)
-      const failed = Array.isArray(withChildren?.failed) ? withChildren.failed : []
+      /* Merge refusals from BOTH branches: reading only withChildren.failed hid
+       * a `busy` refusal from the cascade:false branch as `nothing-to-delete`. */
+      const failed = [
+        ...(Array.isArray(withChildren?.failed) ? withChildren.failed : []),
+        ...(Array.isArray(withoutChildren?.failed) ? withoutChildren.failed : []),
+      ]
+      const deferredCount = (Array.isArray(withChildren?.deferred) ? withChildren.deferred.length : 0)
+        + (Array.isArray(withoutChildren?.deferred) ? withoutChildren.deferred.length : 0)
+      if (!Array.isArray(withChildren?.planned) || !Array.isArray(withoutChildren?.planned)) {
+        return notify(t('actionFailed', { reason: reasonText(t, 'internal-error') }), 'error')
+      }
       if (onItems.length === 0 || offItems.length === 0) {
-        const code = failed.length > 0 ? failed[0].error : 'nothing-to-delete'
-        return notify(t('actionFailed', { reason: reasonText(t, code) }), 'error')
+        const code = failed.length > 0 ? failed[0].error : (deferredCount > 0 ? 'still-resident' : 'nothing-to-delete')
+        return notify(t('actionFailed', { reason: reasonText(t, code, failed[0]?.detail) }), 'error')
       }
       const onView = summarizePreview(onItems)
       const offView = summarizePreview(offItems)

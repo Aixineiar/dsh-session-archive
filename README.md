@@ -4,14 +4,14 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 > 归档只是把会话从侧栏收起，日志仍在磁盘；删除会移除日志及其派生数据，且不可撤销。
 
-> **0.9.0 已发布（2026-12-24，npm `latest`）**：请安装 `@aixineiar/dsh-session-archive@0.9.0`（或 `@latest`）。0.9.0 已按 **DSH 0.4.0-alpha.1** 的真实 API 完成适配，并只在 0.4.0-alpha.1 上实测；`engines.dsh` 为 `^0.4.0-alpha.1`，不再声明 0.3.x。0.9.0 通过 GitHub Actions 官方 OIDC Trusted Publisher 发布，带 npm provenance/attestations（publish run：https://github.com/Aixineiar/dsh-session-archive/actions/runs/51398239403 ；GitHub Release：https://github.com/Aixineiar/dsh-session-archive/releases/tag/v0.9.0）。0.8.2（2026-12-20 发布，面向 DSH 0.3.x）为上一发布，保留「DSH 原生 UI 组件优先」（`Button`、`SegmentedControl`、`Modal`、`Toast`、`Checkbox`、`Input`、`Tooltip`、`MenuItemButton` 与原生图标，宿主缺失时回退插件自供控件）；0.8.1 为文档修正补丁，0.8.0 为更早发布；`0.7.1`（坏包）与 `0.0.0-stage` 已 deprecated。详见 [CHANGELOG](CHANGELOG.md)。
+> **0.9.1 已发布（2026-12-24，npm `latest`）**：请安装 `@aixineiar/dsh-session-archive@0.9.1`（或 `@latest`）。0.9.1 是 0.9.0 的补丁版本，修复删除预览并发误报「没有可删除的会话」，并为侧边对话、空白会话和侧边孤儿清理补齐标识与支持；按 **DSH 0.4.0-alpha.1** 适配，只在 0.4.0-alpha.1 上实测（`engines.dsh` 为 `^0.4.0-alpha.1`），通过 GitHub Actions 官方 OIDC Trusted Publisher 发布，带 npm provenance/attestations（GitHub Release：https://github.com/Aixineiar/dsh-session-archive/releases/tag/v0.9.1）。0.9.0 为上一补丁（DSH 0.4.0-alpha.1 适配）；0.8.2（2026-12-20 发布，面向 DSH 0.3.x）为更早版本；`0.7.1`（坏包）与 `0.0.0-stage` 已 deprecated。详见 [CHANGELOG](CHANGELOG.md)。
 
 ## 功能亮点
 
 - **批量归档与取消归档**：设置页的「全部归档」处理全部未归档会话（运行中的跳过），「全部取消归档」处理全部已归档会话，「删除全部归档」处理其中可删除的会话。工作区的右键菜单也提供「归档全部会话」。
 - **会话删除**：设置页的两个分组和侧栏会话菜单都可以发起删除。删除前提供足迹预览与二次确认（预览就绪前不能确认），可导出本次删除清单；足迹与删除共用同一份服务端口径：日志代次与派生临时文件、本会话的投影缓存记录及其 `.json.bak.*` 备份、rewind 回退快照、spill 溢写、随删的子会话、工作区记账与归档条目，以及可删的活跃计划任务。仍有活动（Turn、后台 job、运行中子代理等）的会话会被拒绝，插件**不会**在删除前取消进行中的工作。无法删除的活跃计划任务会保留，本次删除标为未完成并进入自动重试，界面摘要提示仍保留的任务数。
 - **级联与保护**：子代理会话随父会话级联删除；已归档的普通子会话由「同时删除已归档的子会话」控制（默认勾选；取消勾选时保留它们及其后代）。共享附件不回收，无法识别的目录项与 POSIX `session.lock` 保留。
-- **维护工具**：清理遗留缓存、重建缺失的列表缓存、清理孤儿子代理会话、重试待清理删除，以及按闲置天数预览并归档会话（「整理闲置」）。保护集覆盖当前会话、运行中、等待交互、待清理等对象。
+- **维护工具**：清理遗留缓存、重建缺失的列表缓存、清理孤儿会话（子代理或侧边对话）、重试待清理删除，以及按闲置天数预览并归档会话（「整理闲置」）。保护集覆盖当前会话、运行中、等待交互、待清理等对象。列表对侧栏隐藏的侧边对话（含父会话已删标识）和无对话轮次的空白会话给出独立徽标。
 - **实时更新**：通过同源事件流同步页面状态，侧栏或其他窗口中的归档/取消归档会反映到设置页。
 - **界面**：跟随宿主主题与语言；危险操作有二次确认与焦点守卫，批量动作显示进度。设置页优先使用 DSH 原生 UI 组件（`@deepseek-ai/dsh-client-ui-primitives`，在 `dsh.client.external` 声明），宿主未提供该模块时回退到插件自带的同契约控件与图标；仍不直接 `require` 客户端 store。
 
@@ -28,12 +28,12 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 本仓库是一个 DSH 组合包（bundle），`package.json` 已声明 `dsh.bundle` 并随包提供 `cordis.patch.yml`；发布包已包含生成的 `client.js`，无需额外构建。
 
-> **安装状态**：npm `latest` 为 `0.9.0`（2026-12-24 发布，面向 DSH 0.4.0-alpha.1，带 OIDC provenance/attestations）；`0.8.2` 为上一发布（2026-12-20 发布，仅支持 DSH 0.3.x）。使用 DSH 0.4.0-alpha.1 时请安装 `0.9.0`；`0.7.1` 与 `0.0.0-stage` 已 deprecated，不要安装。
+> **安装状态**：npm `latest` 为 `0.9.1`（2026-12-24 发布，面向 DSH 0.4.0-alpha.1，带 OIDC provenance/attestations）；`0.9.0` 为上一补丁，`0.8.2` 为更早发布（2026-12-20 发布，仅支持 DSH 0.3.x）。使用 DSH 0.4.0-alpha.1 时请安装 `0.9.1`；`0.7.1` 与 `0.0.0-stage` 已 deprecated，不要安装。
 
-**从 npm 安装（DSH 0.4.0-alpha.1）**：在 DSH 侧栏的 **插件（Plugins）** 页点 **添加插件（Add plugin）**，输入 `@aixineiar/dsh-session-archive@0.9.0`（或 `@latest`，当前指向 0.9.0）。0.8.2 的 `engines.dsh` 不接受 0.4.0-alpha.1，**不要**把它用于 DSH 0.4.0-alpha.1。或使用 DSH CLI（同样带版本）：
+**从 npm 安装（DSH 0.4.0-alpha.1）**：在 DSH 侧栏的 **插件（Plugins）** 页点 **添加插件（Add plugin）**，输入 `@aixineiar/dsh-session-archive@0.9.1`（或 `@latest`，当前指向 0.9.1）。0.8.2 的 `engines.dsh` 不接受 0.4.0-alpha.1，**不要**把它用于 DSH 0.4.0-alpha.1。或使用 DSH CLI（同样带版本）：
 
 ```sh
-dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.9.0
+dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.9.1
 ```
 
 安装成功后插件会加入当前 profile 的 `dsh.profile.bundles`。重新加载或重启 DSH，进入 **设置 → 会话归档** 即可看到页面。
@@ -89,7 +89,7 @@ dsh plugin --profile <profile> add @aixineiar/dsh-session-archive@0.9.0
 - 测试包含 realtime 订阅上限/背压/回读预算、cache-rebuild 失败分支、标题与列表调用计数及 300 会话规模、批量归档与精确 detach 的调用计数回归；以实际 `node --test` 输出为准，不把旧计数当现行基线。
 - 浏览器端覆盖率：`node --test test/remediation-client-coverage.test.js` 用 Node 内置 `NODE_V8_COVERAGE` 分别报告 Node 主机侧与 vm 内执行的 `client.js`（本机自测 85.7% 行 1798/2098、254/300 函数；数值随测试变化，不代表全仓覆盖率）；设置 `DSH_CLIENT_COVERAGE_OUT=tmp/client-coverage.md` 可另存报告。测试另含 800 会话客户端预算（首批 50 行、加载更多 100 行、详情只发 1 次 footprint/0 次 list）。
 - 结构现状：服务层 `createService` 已拆为薄门面加 `lib/archive-core.js` / `archive-listing.js` / `archive-maintenance.js` / `archive-delete.js` / `archive-compensation.js` 五个模块；客户端 `ArchiveSection` 已抽出 hooks、对话框子组件与纯 helpers（约 587 行），剩余 action controllers 是已知残余债（本轮接受不强拆）。
-- 发布步骤、Trusted Publishing 配置与旧版本弃用/清理记录见 [docs/RELEASING.md](docs/RELEASING.md)。**npm `latest` 为 0.9.0（2026-12-24 发布，OIDC + provenance）；0.8.2 为上一发布（2026-12-20 发布，仅支持 DSH 0.3.x）**；npm 上保留的 `0.7.1` / `0.0.0-stage` 已 deprecated（无法由当前凭据 unpublish）。
+- 发布步骤、Trusted Publishing 配置与旧版本弃用/清理记录见 [docs/RELEASING.md](docs/RELEASING.md)。**npm `latest` 为 0.9.1（2026-12-24 发布，OIDC + provenance）；0.9.0 为上一补丁，0.8.2 为更早发布（2026-12-20 发布，仅支持 DSH 0.3.x）**；npm 上保留的 `0.7.1` / `0.0.0-stage` 已 deprecated（无法由当前凭据 unpublish）。
 
 ## 许可
 

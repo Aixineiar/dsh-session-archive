@@ -311,6 +311,10 @@ function SessionRowView(props) {
   /* A bookkeeping leftover is not a pending delete: the row is deletable right
    * now, and the badge is what says a retry is what finishes it. */
   if (row.accountingPending === true) meta.push(t('accountingBadge'))
+  /* Side conversations and blank drafts are hidden by the sidebar for reasons
+   * the reader should be able to read right off the row. */
+  if (row.origin === 'side') meta.push(row.parentMissing === true ? t('sideOrphanBadge') : t('sideBadge'))
+  if (row.blank === true) meta.push(t('blankBadge'))
   if (row.persisted !== true) meta.push(row.ghost === true ? t('ghost') : t('notStored'))
   const hintId = 'sa-delete-hint-' + row.id
   /* The button is offered on every row; what it cannot do right now (a running
