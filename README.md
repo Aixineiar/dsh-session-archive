@@ -4,7 +4,7 @@ DeepSeek Harness（DSH）的会话归档管理插件。它在 **设置 → 会�
 
 > 归档只是把会话从侧栏收起，日志仍在磁盘；删除会移除日志及其派生数据，且不可撤销。
 
-> **0.9.1 已发布（2026-12-24，npm `latest`）**：请安装 `@aixineiar/dsh-session-archive@0.9.1`（或 `@latest`）。0.9.1 是 0.9.0 的补丁版本，修复删除预览并发误报「没有可删除的会话」，并为侧边对话、空白会话和侧边孤儿清理补齐标识与支持；按 **DSH 0.4.0-alpha.1** 适配，只在 0.4.0-alpha.1 上实测（`engines.dsh` 为 `^0.4.0-alpha.1`），通过 GitHub Actions 官方 OIDC Trusted Publisher 发布，带 npm provenance/attestations（GitHub Release：https://github.com/Aixineiar/dsh-session-archive/releases/tag/v0.9.1）。0.9.0 为上一补丁（DSH 0.4.0-alpha.1 适配）；0.8.2（2026-12-20 发布，面向 DSH 0.3.x）为更早版本；`0.7.1`（坏包）与 `0.0.0-stage` 已 deprecated。详见 [CHANGELOG](CHANGELOG.md)。
+> **0.9.1 已发布（2026-12-24，npm `latest`）**：请安装 `@aixineiar/dsh-session-archive@0.9.1`（或 `@latest`）。0.9.1 是 0.9.0 的补丁版本，修复删除预览并发误报「没有可删除的会话」，并为侧边对话、空白会话和侧边孤儿清理补齐标识与支持；按 **DSH 0.4.0-alpha.1** 适配，只在 0.4.0-alpha.1 上实测（`engines.dsh` 为 `^0.4.0-alpha.1`），通过 GitHub Actions 官方 OIDC Trusted Publisher 发布，带 npm provenance/attestations（publish run：https://github.com/Aixineiar/dsh-session-archive/actions/runs/51542879485 ；GitHub Release：https://github.com/Aixineiar/dsh-session-archive/releases/tag/v0.9.1）。0.9.0 为上一补丁（DSH 0.4.0-alpha.1 适配）；0.8.2（2026-12-20 发布，面向 DSH 0.3.x）为更早版本；`0.7.1`（坏包）与 `0.0.0-stage` 已 deprecated。详见 [CHANGELOG](CHANGELOG.md)。
 
 ## 功能亮点
 
